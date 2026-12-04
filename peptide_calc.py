@@ -90,6 +90,8 @@ def read_sequences(path: str):
     delim = "\t" if "\t" in header else ("," if "," in header else None)
     if delim:
         rows = list(csv.DictReader(lines, delimiter=delim))
+        if not rows:
+            return [], "no data rows"
         cols = {k.strip().lower(): k for k in rows[0]}
         if "sequence" in cols:       # MaxQuant peptides.txt or simple CSV
             col, kind = cols["sequence"], "MaxQuant/CSV"
@@ -122,7 +124,8 @@ def plot(rows, out):
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(1, 3, figsize=(13, 3.8))
-    ax[0].hist([r["length"] for r in rows], bins=range(6, 17), color="#4C78A8")
+    lens = [r["length"] for r in rows]
+    ax[0].hist(lens, bins=range(min(lens), max(lens) + 2), align="left", color="#4C78A8")
     ax[0].set(title="Length", xlabel="residues", ylabel="peptides")
     ax[1].hist([r["mono_mass"] for r in rows], bins=15, color="#59A14F")
     ax[1].set(title="Monoisotopic mass", xlabel="Da")
@@ -140,7 +143,10 @@ def main():
     args = ap.parse_args()
 
     rows, skipped = [], []
-    seqs, note = read_sequences(args.input)
+    try:
+        seqs, note = read_sequences(args.input)
+    except OSError as e:
+        sys.exit(f"Cannot read {args.input}: {e.strerror}")
     print(f"Input: {note}")
     for seq in seqs:
         if seq and all(a in RESIDUE_MASS for a in seq):
