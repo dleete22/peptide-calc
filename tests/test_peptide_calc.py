@@ -44,6 +44,11 @@ def test_peaks_cleaning():
     assert pc.clean_peptide("M(+15.99)LLSV") == "MLLSV"
     assert pc.clean_peptide("-.SIINFEKL.-") == "SIINFEKL"
     assert pc.clean_peptide("sIInfekl") == "SIINFEKL"
+    # one-sided flank: peptide at a protein N- or C-terminus
+    assert pc.clean_peptide("L.VSESSDVLPK") == "VSESSDVLPK"
+    assert pc.clean_peptide("VSESSDVLPK.L") == "VSESSDVLPK"
+    assert pc.clean_peptide("-.MSIINFEKL") == "MSIINFEKL"
+    assert pc.clean_peptide("K.AAC(+57.02)GIGILTV") == "AACGIGILTV"
     assert pc.clean_peptide("PEPT[Phospho]IDE") == "PEPTIDE"
 
 def test_maxquant_filters_and_dedup():

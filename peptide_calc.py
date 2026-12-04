@@ -73,8 +73,11 @@ def clean_peptide(raw: str) -> str:
     """Strip PEAKS-style flanking residues (K.PEPTIDE.L), modifications
     ((+15.99), (ox), [..]) and anything that is not a letter."""
     raw = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", raw.strip())  # mods first: they contain dots
-    if raw.count(".") >= 2:
-        raw = raw.split(".")[1]
+    # Flanks are a single residue (or '-') plus a dot, on either side. A peptide at
+    # a protein terminus has only one flank, e.g. 'L.VSESSDVLPK' or 'VSESSDVLPK.L'.
+    m = re.fullmatch(r"(?:[A-Za-z-]\.)?([^.]+?)(?:\.[A-Za-z-])?", raw)
+    if m:
+        raw = m.group(1)
     return re.sub(r"[^A-Za-z]", "", raw).upper()
 
 
