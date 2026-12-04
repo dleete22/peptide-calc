@@ -19,12 +19,20 @@ pip install matplotlib   # only needed for plots
 python3 peptide_calc.py sample_peptides.txt -o peptide_properties.csv --plot peptide_plots.png
 ```
 
-Input is a text file with one sequence per line, or a CSV with a `sequence` column.
+Input formats are auto-detected:
+
+- **MaxQuant** `peptides.txt` (tab-separated, `Sequence` column). Rows flagged `Reverse` or `Potential contaminant` are dropped.
+- **PEAKS** CSV exports (`Peptide` column). Flanking residues (`K.PEPTIDE.L`) and modifications (`M(+15.99)`) are stripped.
+- A plain text file with one sequence per line, or a CSV with a `sequence` column.
+
+Duplicates are collapsed. Examples are in [`examples/`](examples).
+
+Note: masses are calculated from the unmodified sequence, so they will differ from the search engine's mass for modified peptides.
 
 ![plots](peptide_plots.png)
 
 ## Roadmap
 
-- Read MaxQuant / PEAKS output directly
+- Include modifications in the mass calculation
 - Compare length distribution with the typical 8-11 residue MHC class I range
 - Add retention-time and HLA binding predictions

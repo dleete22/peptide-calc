@@ -1,0 +1,6 @@
+Sequence	Length	Mass	Leading razor protein	Reverse	Potential contaminant	Intensity
+SIINFEKL	8	962.54	P01012			1.2e8
+GILGFVFTL	9	965.56	P03485			8.4e7
+LLFGYPVYV	9	1009.55	P14324			3.1e7
+LVPGFLLNA	9	943.56	REV__Q1	+		1.0e6
+KLVALGINAV	10	996.63	CON__P02769		+	5.5e6

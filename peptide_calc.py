@@ -2,7 +2,7 @@
 """Peptide property calculator.
 
 Usage:
-    python peptide_calc.py peptides.txt            # one sequence per line (or a CSV with a 'sequence' column)
+    python peptide_calc.py peptides.txt   # plain list, CSV, MaxQuant peptides.txt or PEAKS export
     python peptide_calc.py peptides.txt -o out.csv --plot plots.png
 
 Computes per peptide: length, monoisotopic mass, net charge at pH 7,
@@ -11,6 +11,7 @@ Pure Python for the calculations; matplotlib is only needed for plots.
 """
 import argparse
 import csv
+import re
 import sys
 
 # Monoisotopic residue masses (Da)
@@ -68,15 +69,51 @@ def properties(seq: str) -> dict:
     }
 
 
+def clean_peptide(raw: str) -> str:
+    """Strip PEAKS-style flanking residues (K.PEPTIDE.L), modifications
+    ((+15.99), (ox), [..]) and anything that is not a letter."""
+    raw = re.sub(r"\([^)]*\)|\[[^\]]*\]", "", raw.strip())  # mods first: they contain dots
+    if raw.count(".") >= 2:
+        raw = raw.split(".")[1]
+    return re.sub(r"[^A-Za-z]", "", raw).upper()
+
+
 def read_sequences(path: str):
-    with open(path, newline="") as fh:
+    """Return (sequences, note). Auto-detects plain lists, CSV with a
+    'sequence' column, MaxQuant peptides.txt, and PEAKS exports."""
+    with open(path, newline="", encoding="utf-8-sig") as fh:
         text = fh.read()
-    lines = [l.strip() for l in text.splitlines() if l.strip()]
-    if lines and "," in lines[0] and "sequence" in lines[0].lower():
-        rows = csv.DictReader(lines)
-        col = next(k for k in rows.fieldnames if k.lower() == "sequence")
-        return [r[col].strip().upper() for r in rows]
-    return [l.upper() for l in lines if not l.startswith((">", "#"))]
+    lines = [l for l in text.splitlines() if l.strip()]
+    if not lines:
+        return [], "empty file"
+    header = lines[0]
+    delim = "\t" if "\t" in header else ("," if "," in header else None)
+    if delim:
+        rows = list(csv.DictReader(lines, delimiter=delim))
+        cols = {k.strip().lower(): k for k in rows[0]}
+        if "sequence" in cols:       # MaxQuant peptides.txt or simple CSV
+            col, kind = cols["sequence"], "MaxQuant/CSV"
+        elif "peptide" in cols:      # PEAKS (db search psm / peptides)
+            col, kind = cols["peptide"], "PEAKS"
+        else:
+            col = None
+        if col:
+            skip = 0
+            seqs, seen = [], set()
+            for r in rows:
+                # MaxQuant marks decoys and contaminants with '+'
+                if any((r.get(cols[f]) or "").strip() == "+" for f in
+                       ("reverse", "potential contaminant", "contaminant") if f in cols):
+                    skip += 1
+                    continue
+                s = clean_peptide(r[col])
+                if s and s not in seen:
+                    seen.add(s)
+                    seqs.append(s)
+            note = f"{kind} format, dropped {skip} reverse/contaminant rows, deduplicated"
+            return seqs, note
+    seqs = [l.strip().upper() for l in lines if not l.startswith((">", "#"))]
+    return seqs, "plain list"
 
 
 def plot(rows, out):
@@ -103,7 +140,9 @@ def main():
     args = ap.parse_args()
 
     rows, skipped = [], []
-    for seq in read_sequences(args.input):
+    seqs, note = read_sequences(args.input)
+    print(f"Input: {note}")
+    for seq in seqs:
         if seq and all(a in RESIDUE_MASS for a in seq):
             rows.append(properties(seq))
         else:
