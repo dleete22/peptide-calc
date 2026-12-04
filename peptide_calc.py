@@ -126,6 +126,7 @@ def plot(rows, out):
     fig, ax = plt.subplots(1, 3, figsize=(13, 3.8))
     lens = [r["length"] for r in rows]
     ax[0].hist(lens, bins=range(min(lens), max(lens) + 2), align="left", color="#4C78A8")
+    ax[0].set_xticks(range(min(lens), max(lens) + 1, max(1, (max(lens) - min(lens)) // 10)))
     ax[0].set(title="Length", xlabel="residues", ylabel="peptides")
     ax[1].hist([r["mono_mass"] for r in rows], bins=15, color="#59A14F")
     ax[1].set(title="Monoisotopic mass", xlabel="Da")
