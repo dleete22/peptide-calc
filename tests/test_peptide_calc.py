@@ -559,6 +559,97 @@ def test_gui_save_errors_and_filter_wording():
         app.destroy()
 
 
+# ---- tools/build_ct_antigen_list.py (offline: fake CTpedia page and fake UniProt) ----
+def load_builder():
+    sys.path.insert(0, os.path.join(os.path.dirname(SCRIPT), "tools"))
+    import build_ct_antigen_list as b
+    return b
+
+FAKE_PAGE_LINKS = [
+    ('1', 'ACRBP<span>Alias:OY-TES-1, SP32</span>'), ('2', 'MAGEA3'), ('3', 'CTAG1B<i>Alias:CTAG1B, LAGE-2</i>'),
+    ('4', 'cyclin A1'), ('5', 'EDAG, NDR'), ('6', 'NOENTRY1'), ('7', 'HIWI, MIWI, PIWI'),
+] + [(str(100 + i), f"GENE{i}") for i in range(160)]
+
+def fake_page():
+    return "<html><body>" + "".join(f'<a href="summary_{n}.html">{label}</a> ' for n, label in FAKE_PAGE_LINKS) + "</body></html>"
+
+UNI = {  # symbol -> (reviewed?, FASTA text) for the fake UniProt
+    "MAGEA3": (True, ">sp|P43357|MAGA3_HUMAN Melanoma-associated antigen 3 OS=Homo sapiens OX=9606 GN=MAGEA3 PE=1 SV=1\nEVDPIGHLYAAAK\n"),
+    "CTAG1B": (True, ">sp|P78358|CTG1B_HUMAN Cancer/testis antigen 1 OS=Homo sapiens OX=9606 GN=CTAG1A PE=1 SV=1\nSLLMWITQCFLPV\n"),
+    "ACRBP": (False, ">tr|Q8NEB7|Q8NEB7_HUMAN Acrosin-binding protein OS=Homo sapiens OX=9606 GN=ACRBP PE=2 SV=1\nMMMACRBPSEQ\n"),
+    "CCNA1": (True, ">sp|P78396|CCNA1_HUMAN Cyclin-A1 OS=Homo sapiens OX=9606 GN=CCNA1 PE=1 SV=2\nMETGEQDTFCCC\n"),
+}
+
+def fake_uniprot(url):
+    import urllib.parse as up
+    q = up.unquote(url.split("query=")[1])
+    sym = q.split("gene_exact:")[1].rstrip(")")
+    reviewed = "reviewed:true" in q
+    hit = UNI.get(sym)
+    return hit[1] if hit and hit[0] == reviewed else ""
+
+def test_ctpedia_parsing_and_cleaning():
+    b = load_builder()
+    names = b.parse_ctpedia_genes(fake_page())
+    assert names[:3] == ["ACRBP", "MAGEA3", "CTAG1B"]                 # aliases stripped, nested tags handled
+    assert "cyclin A1" in names and len(names) == len(FAKE_PAGE_LINKS)
+    symbols, skipped, odd = b.clean_symbols(names)
+    assert "CCNA1" in symbols and "PIWIL1" in symbols and "cyclin A1" not in symbols   # hand fixes applied
+    assert skipped == ["EDAG, NDR"] and odd == []
+    assert symbols == sorted(set(symbols))
+
+def test_relabel_uses_ctpedia_symbol():
+    b = load_builder()
+    head = "sp|P78358|CTG1B_HUMAN Cancer/testis antigen 1 OS=Homo sapiens OX=9606 GN=CTAG1A PE=1 SV=1"
+    assert "GN=CTAG1B" in b.relabel(head, "CTAG1B") and "GN=CTAG1A" not in b.relabel(head, "CTAG1B")
+    assert b.relabel("sp|X|Y desc", "FOO").endswith("GN=FOO")
+
+def test_builder_end_to_end_with_fakes():
+    b = load_builder()
+    out = os.path.join(tempfile.mkdtemp(), "ct")
+    res = b.build(out, fetch_page=lambda u: fake_page(), fetch_uniprot=fake_uniprot, delay=0, log=lambda *a: None)
+    assert "NOENTRY1" in res["none"] and "MAGEA3" not in res["none"]
+    mapping = open(res["paths"]["mapping"]).read().splitlines()
+    assert mapping[0].startswith("ctpedia_symbol\t")
+    assert "CTAG1B\tP78358\tCTAG1A\treviewed" in mapping            # synonym match recorded for auditing
+    assert "ACRBP\tQ8NEB7\tACRBP\tunreviewed" in mapping            # fallback to unreviewed
+    assert any(l.startswith("CCNA1\tP78396") for l in mapping)       # hand-fixed symbol resolved
+    sources = open(res["paths"]["sources"]).read()
+    assert "NOENTRY1" in sources and "cyclin A1 -> CCNA1" in sources and "EDAG, NDR" in sources
+    # the result is directly usable by peptide_calc: a CTAG1B epitope matches and carries the CTpedia name
+    ag = pc.load_antigens(res["paths"]["fasta"])
+    rows = [{"sequence": "SLLMWITQC"}, {"sequence": "EVDPIGHLY"}, {"sequence": "WWWWWWWW"}]
+    pc.annotate_antigens(rows, ag)
+    assert [r["ct_antigens"] for r in rows] == ["CTAG1B", "MAGEA3", ""]
+    # the fasta file is well formed: every header is followed by exactly one sequence line
+    lines = open(res["paths"]["fasta"]).read().splitlines()
+    assert all(l.startswith(">") == (i % 2 == 0) for i, l in enumerate(lines))
+
+def test_builder_errors_are_clear():
+    b = load_builder()
+    out = os.path.join(tempfile.mkdtemp(), "ct")
+    try:
+        b.build(out, fetch_page=lambda u: "<html><a href='summary_1.html'>ONLY</a></html>",
+                fetch_uniprot=fake_uniprot, delay=0, log=lambda *a: None)
+    except b.BuildError as e:
+        assert "page layout may have changed" in str(e)
+    else:
+        raise AssertionError("tiny page accepted")
+    import time as _t
+    real_sleep, _t.sleep = _t.sleep, lambda s: None
+    try:
+        def boom(url):
+            raise OSError("network down")
+        try:
+            b.build(out, fetch_page=lambda u: fake_page(), fetch_uniprot=boom, delay=0, log=lambda *a: None)
+        except b.BuildError as e:
+            assert "UniProt request failed" in str(e)
+        else:
+            raise AssertionError("network failure not reported")
+    finally:
+        _t.sleep = real_sleep
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

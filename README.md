@@ -81,6 +81,22 @@ Four columns are added: `ct_antigen_match` (`yes`/`no`), `ct_antigens` (which li
 
 **Check `ct_specific` before believing a match.** Sequence matching also flags peptides that merely occur inside an antigen. For example, POTE-family proteins contain actin-like stretches, so ordinary actin peptides match `POTEE`. `ct_specific` is `yes` only when every protein the search engine assigned to the peptide is in your list, and `no` when it was also assigned to a protein outside the list (`unknown` if the input has no protein assignments). `--antigens-specific` keeps only the specific matches. A `no` can also appear when the engine used an unreviewed accession of the same antigen that your list does not contain. The run prints how many peptides matched and the counts per antigen. A list of accessions or names needs protein information, so on input without it (such as MaxQuant) use a FASTA instead.
 
+#### Building the cancer-testis antigen list
+
+A script builds a ready-to-use CT antigen FASTA from public sources (standard library only, no installs):
+
+```bash
+python3 tools/build_ct_antigen_list.py
+```
+
+It reads the gene list from [CTpedia](http://www.cta.lncc.br) (formerly CTdatabase; Almeida et al., *Nucleic Acids Res* 2009), looks each gene up in UniProt (about 280 requests, a few minutes), and writes to `data/ct_antigens/`:
+
+- `ct_antigens_uniprot.fasta`: the proteins, labelled with the CTpedia gene symbols. Use this with `--antigens`.
+- `ct_antigens_mapping.tsv`: each symbol with the UniProt accession and primary gene name it resolved to, so every match can be audited (UniProt sometimes files a gene under a synonym, for example NY-ESO-1's `CTAG1B` is `CTAG1A`).
+- `SOURCES.txt`: the date, sources, counts and the genes with no UniProt entry.
+
+A few CTpedia entries are printed with extra text stuck on. Four were fixed by hand and three too-ambiguous ones are skipped; both lists are at the top of the script and recorded in `SOURCES.txt`. CTpedia and UniProt change over time, so rebuild when you need a current list.
+
 ### PEAKS exports and compiling several files
 
 Pass one or more files; they are compiled into a single table with one row per unique peptide:
