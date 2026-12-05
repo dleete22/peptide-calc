@@ -30,7 +30,9 @@ KD = {
     "P": -1.6, "S": -0.8, "T": -0.7, "W": -0.9, "Y": -1.3, "V": 4.2,
 }
 
-# pKa values (EMBOSS-style set)
+# pKa values (EMBOSS-style set). The termini use fixed values, not residue-specific ones.
+# pI and charge depend on the table: they agree with Biopython's calculator when both are given
+# the same table and pH range (see tests), but differ from Biopython's *default* table.
 PK_POS = {"Nterm": 8.6, "K": 10.8, "R": 12.5, "H": 6.5}
 PK_NEG = {"Cterm": 3.6, "D": 3.9, "E": 4.1, "C": 8.5, "Y": 10.1}
 
@@ -121,6 +123,22 @@ def read_sequences(path: str):
     return seqs, "plain list"
 
 
+def summarize(rows) -> str:
+    """One-paragraph summary of a result set."""
+    import statistics as st
+    lens = [r["length"] for r in rows]
+    mass = [r["mono_mass"] for r in rows]
+    mhc1 = 100 * sum(8 <= n <= 11 for n in lens) / len(lens)
+    return "\n".join([
+        f"Peptides:        {len(rows)}",
+        f"Length:          min {min(lens)}, median {st.median(lens):g}, max {max(lens)}",
+        f"8-11 residues:   {mhc1:.0f}% (typical MHC class I range)",
+        f"Mass (Da):       min {min(mass):.1f}, median {st.median(mass):.1f}, max {max(mass):.1f}",
+        f"Median GRAVY:    {st.median(r['gravy'] for r in rows):.2f}",
+        f"Median pI:       {st.median(r['pI'] for r in rows):.2f}",
+    ])
+
+
 def plot(rows, out):
     import matplotlib
     matplotlib.use("Agg")
@@ -165,6 +183,7 @@ def main():
         w.writeheader()
         w.writerows(rows)
     print(f"{len(rows)} peptides -> {args.output}")
+    print(summarize(rows))
     if skipped:
         print(f"Skipped {len(skipped)} invalid: {', '.join(skipped[:5])}")
     try:

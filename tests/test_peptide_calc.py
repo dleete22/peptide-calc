@@ -2,6 +2,17 @@ import csv, os, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import peptide_calc as pc
 
+class Skip(Exception):
+    pass
+
+
+def need_matplotlib():
+    try:
+        import matplotlib  # noqa: F401
+    except ImportError:
+        raise Skip("matplotlib not installed")
+
+
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "peptide_calc.py")
 
 
@@ -82,6 +93,7 @@ def run(inp, *extra):
     return r, out
 
 def test_cli_end_to_end():
+    need_matplotlib()
     r, out = run(os.path.join(os.path.dirname(SCRIPT), "sample_peptides.txt"))
     assert r.returncode == 0
     rows = list(csv.DictReader(open(out)))
@@ -110,6 +122,7 @@ def test_cli_header_only():
     assert r.returncode != 0 and "Traceback" not in r.stderr
 
 def test_cli_plot_handles_any_length():
+    need_matplotlib()
     r, out = run(write("AAK\nGGGGGGGGGGGGGGGGGGGGK\nSIINFEKL\n"))
     assert r.returncode == 0 and os.path.getsize(out + ".png") > 1000
 
@@ -121,12 +134,71 @@ def test_cli_large_input():
     assert r.returncode == 0 and len(list(csv.DictReader(open(out)))) <= 20000
 
 
+# ---- real-data slices (public PRIDE excerpts, committed in tests/data) ----
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+def test_real_maxquant_slice():
+    seqs, note = pc.read_sequences(os.path.join(DATA, "maxquant_real_slice.txt"))
+    assert "5 reverse" not in note and len(seqs) == len(set(seqs))
+    assert 38 <= len(seqs) <= 40                       # 40 normal rows, minus any duplicates
+    reported = {}
+    for r in csv.DictReader(open(os.path.join(DATA, "maxquant_real_slice.txt")), delimiter="\t"):
+        reported[r["Sequence"]] = float(r["Mass"])
+    for s in seqs:
+        assert abs(pc.properties(s)["mono_mass"] - reported[s]) < 0.001, s
+    assert all(r["Reverse"] != "+" or r["Sequence"] not in seqs
+               for r in csv.DictReader(open(os.path.join(DATA, "maxquant_real_slice.txt")), delimiter="\t"))
+
+def test_real_peaks_slice():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    seqs, _ = pc.read_sequences(path)
+    assert seqs and all(all(a in pc.RESIDUE_MASS for a in s) for s in seqs)
+    checked = 0
+    for r in csv.DictReader(open(path)):
+        s = pc.clean_peptide(r["Peptide"])
+        assert len(s) == int(r["Length"]), (r["Peptide"], s)          # catches stray flank residues
+        if not r["PTM"]:
+            assert abs(pc.properties(s)["mono_mass"] - float(r["Mass"])) < 0.001, r["Peptide"]
+            checked += 1
+    assert checked >= 30
+
+
+# ---- summary ----
+def test_summary_contents():
+    rows = [pc.properties(s) for s in ("SIINFEKL", "GILGFVFTL", "NLVPMVATV", "AAAAAAAAAAAAAAA")]
+    out = pc.summarize(rows)
+    assert "Peptides:        4" in out and "75%" in out and "median 9" in out
+
+
+# ---- independent cross-check against Biopython (skipped if it is not installed) ----
+def test_matches_biopython():
+    try:
+        from Bio.SeqUtils.ProtParam import ProteinAnalysis
+        from Bio.SeqUtils.IsoelectricPoint import IsoelectricPoint
+    except ImportError:
+        raise Skip("biopython not installed")
+    seqs = pc.read_sequences(os.path.join(DATA, "maxquant_real_slice.txt"))[0] + \
+           pc.read_sequences(os.path.join(DATA, "peaks_real_slice.csv"))[0]
+    for s in seqs:
+        mine = pc.properties(s)
+        a = ProteinAnalysis(s, monoisotopic=True)
+        assert abs(a.molecular_weight() - mine["mono_mass"]) < 0.001, s
+        assert abs(a.gravy() - mine["gravy"]) < 0.001, s
+        # pI and charge agree when Biopython is given the same pKa table and pH range
+        ip = IsoelectricPoint(s)
+        ip.pos_pKs, ip.neg_pKs = dict(pc.PK_POS), dict(pc.PK_NEG)
+        assert abs(ip.charge_at_pH(7.0) - mine["charge_pH7"]) < 0.006, s
+        assert abs(ip.pi(pH=7.775, min_=0.0, max_=14.0) - mine["pI"]) < 0.02, s
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
             try:
                 fn(); print("PASS", name)
+            except Skip as e:
+                print("SKIP", name, "->", e)
             except Exception as e:
                 fails += 1; print("FAIL", name, "->", type(e).__name__, e)
     sys.exit(1 if fails else 0)
