@@ -6,6 +6,7 @@ Usage:
     python peptide_calc.py peptides.txt -o out.csv --plot plots.png
     python peptide_calc.py peptides.txt --filter length=8:11 --filter pI=:7
 
+--antigens LIST.txt [--antigens-only] flags (or keeps) peptides from known antigens, e.g. cancer-testis antigens.
 --filter NAME=MIN:MAX keeps peptides whose value is within the range (inclusive).
 Leave one side empty for an open end (mass=:1500, charge=0:). NAME=VALUE means exactly that value.
 Names: length, mass, charge, gravy, pI, and for PEAKS input psm_count, score, reported_mass, mass_diff.
@@ -248,6 +249,114 @@ def describe_filter(field, lo, hi) -> str:
     return f"{field} {lo_s} to {hi_s}"
 
 
+_HEADER_WORDS = {"gene", "genes", "accession", "accessions", "id", "ids", "uniprot", "symbol",
+                 "name", "gene_name", "gene symbol", "protein", "antigen"}
+
+
+def _norm_id(token: str) -> str:
+    """Upper-case an identifier and drop a UniProt isoform suffix (P43357-2 -> P43357)."""
+    return re.sub(r"-\d+$", "", token.strip().upper())
+
+
+def _split_ids(field: str):
+    return [_norm_id(t) for t in re.split(r"[;,\s|]+", field or "") if t and t.upper() not in ("SP", "TR")]
+
+
+class AntigenList:
+    """A set of known antigens: identifiers (accessions, gene symbols, entry names) and,
+    when a FASTA file was given, their protein sequences."""
+
+    def __init__(self, name):
+        self.name = name
+        self.ids = {}        # identifier -> label shown in the output
+        self.seqs = []       # (label, sequence with I -> L)
+        self.count = 0
+
+
+def load_antigens(path: str) -> AntigenList:
+    """Read a list of antigens. Accepts a UniProt FASTA (accessions, gene names and sequences)
+    or a text/CSV list with one antigen per line (first item is the label; every item on the
+    line is used as an identifier, so 'MAGEA3,P43357' matches either)."""
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            lines = [l.rstrip("\n") for l in fh]
+    except OSError as e:
+        raise PeptideError(f"Cannot read antigen list {path}: {e.strerror}")
+    ag = AntigenList(os.path.basename(path))
+    if any(l.startswith(">") for l in lines):
+        header, seq = None, []
+        records = []
+        for l in lines + [">"]:
+            if l.startswith(">"):
+                if header is not None:
+                    records.append((header, "".join(seq)))
+                header, seq = l[1:].strip(), []
+            else:
+                seq.append(l.strip())
+        for header, sequence in records:
+            parts = header.split("|")
+            acc = parts[1] if len(parts) >= 3 else header.split()[0]
+            entry = parts[2].split()[0] if len(parts) >= 3 else ""
+            gene = re.search(r"GN=(\S+)", header)
+            label = gene.group(1) if gene else (entry or acc)
+            for ident in (acc, entry, gene.group(1) if gene else ""):
+                if ident:
+                    ag.ids[_norm_id(ident)] = label
+            ag.seqs.append((label, sequence.upper().replace("I", "L")))
+            ag.count += 1
+    else:
+        first = True
+        for l in lines:
+            if not l.strip() or l.lstrip().startswith("#"):
+                continue
+            tokens = [t for t in re.split(r"[,\t;\s]+", l.strip()) if t]
+            if first and tokens[0].lower() in _HEADER_WORDS:
+                first = False
+                continue
+            first = False
+            for t in tokens:
+                ag.ids[_norm_id(t)] = tokens[0]
+            ag.count += 1
+    if ag.count == 0:
+        raise PeptideError(f"The antigen list {path} is empty.")
+    return ag
+
+
+def annotate_antigens(rows, ag: AntigenList):
+    """Add ct_antigen_match (yes/no), ct_antigens and ct_match_by to every row.
+    A peptide matches by accession (its protein is in the list) and/or by sequence
+    (it occurs inside a listed protein's sequence; isoleucine and leucine count as equal,
+    as they cannot be told apart by mass)."""
+    if not any("proteins" in r for r in rows) and not ag.seqs:
+        raise PeptideError("This input has no protein column to match against a list of names or "
+                           "accessions. Use PEAKS input, or give a FASTA file of the antigens to "
+                           "match by peptide sequence.")
+    for r in rows:
+        by_acc = {ag.ids[i] for i in _split_ids(r.get("proteins", "")) if i in ag.ids}
+        pep = r["sequence"].replace("I", "L")
+        by_seq = {label for label, s in ag.seqs if pep in s}
+        how = []
+        if by_acc:
+            how.append("accession")
+        if by_seq:
+            how.append("sequence")
+        labels = by_acc | by_seq
+        r["ct_antigen_match"] = "yes" if labels else "no"
+        r["ct_antigens"] = ";".join(sorted(labels))
+        r["ct_match_by"] = "+".join(how)
+
+
+def antigen_text(info) -> str:
+    """Human-readable result of the antigen matching (info comes from analyze())."""
+    if not info:
+        return ""
+    lines = [f"Antigen list:    {info['file']} ({info['n_antigens']} entries)",
+             f"Matches:         {info['matched']} of {info['total']} peptides"]
+    if info["top"]:
+        lines.append("By antigen:      " + ", ".join(f"{a} ({n})" for a, n in info["top"]))
+    return "\n".join(lines)
+
+
 def summarize(rows) -> str:
     """One-paragraph summary of a result set."""
     import statistics as st
@@ -290,12 +399,16 @@ class PeptideError(Exception):
     """A problem the user can fix (bad file, bad filter, nothing left to report)."""
 
 
-def analyze(paths, filters=()):
+def analyze(paths, filters=(), antigens=None, antigens_only=False):
     """Read one or more files, compile them into one row per unique peptide, calculate the
     properties and apply the filters. Shared by the command line and the app.
 
+    antigens: path to an antigen list (see load_antigens); matching columns are added, and
+    antigens_only keeps just the matching peptides.
+
     Returns a dict: rows, notes (one line per file), input_rows, skipped, total (before
-    filtering), filter_text. Raises PeptideError for problems the user can fix."""
+    filtering), filter_text, antigens (matching summary or None). Raises PeptideError for
+    problems the user can fix."""
     records, notes = [], []
     for path in paths:
         try:
@@ -326,6 +439,22 @@ def analyze(paths, filters=()):
     if not rows:
         raise PeptideError("No valid peptide sequences found.")
 
+    antigen_info = None
+    if antigens:
+        ag = load_antigens(antigens)
+        annotate_antigens(rows, ag)
+        hits = [r for r in rows if r["ct_antigen_match"] == "yes"]
+        counts = {}
+        for r in hits:
+            for a in r["ct_antigens"].split(";"):
+                counts[a] = counts.get(a, 0) + 1
+        antigen_info = {"file": ag.name, "n_antigens": ag.count, "matched": len(hits), "total": len(rows),
+                        "top": sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]}
+        if antigens_only:
+            rows = hits
+            if not rows:
+                raise PeptideError("No peptides matched the antigen list.")
+
     total, filter_text = len(rows), ""
     if filters:
         for field, _, _ in filters:
@@ -336,7 +465,7 @@ def analyze(paths, filters=()):
         if not rows:
             raise PeptideError("No peptides passed the filters.")
     return {"rows": rows, "notes": notes, "input_rows": len(records), "skipped": skipped,
-            "total": total, "filter_text": filter_text}
+            "total": total, "filter_text": filter_text, "antigens": antigen_info}
 
 
 def write_csv(rows, path):
@@ -356,14 +485,21 @@ def main():
     ap.add_argument("--plot", default="peptide_plots.png")
     ap.add_argument("--filter", action="append", default=[], metavar="NAME=MIN:MAX",
                     help="keep only peptides in range, e.g. length=8:11 (repeatable)")
+    ap.add_argument("--antigens", metavar="FILE",
+                    help="list of known antigens (UniProt accessions/gene names, or a FASTA); "
+                         "adds ct_antigen_match columns")
+    ap.add_argument("--antigens-only", action="store_true",
+                    help="with --antigens: keep only peptides that match the list")
     args = ap.parse_args()
+    if args.antigens_only and not args.antigens:
+        ap.error("--antigens-only needs --antigens FILE")
     try:
         filters = [parse_filter(f) for f in args.filter]
     except ValueError as e:
         ap.error(str(e))
 
     try:
-        result = analyze(args.input, filters)
+        result = analyze(args.input, filters, args.antigens, args.antigens_only)
     except PeptideError as e:
         sys.exit(str(e))
     rows = result["rows"]
@@ -375,6 +511,8 @@ def main():
     after = " after filtering" if filters else ""
     print(f"{len(rows)} unique peptides{after} (from {result['input_rows']} input rows) -> {args.output}")
     print(summarize(rows))
+    if result["antigens"]:
+        print(antigen_text(result["antigens"]))
     if result["skipped"]:
         print(f"Skipped {len(result['skipped'])} invalid: {', '.join(result['skipped'][:5])}")
     try:

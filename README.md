@@ -22,7 +22,7 @@ Prefer a window to the command line? Run:
 python3 peptide_gui.py
 ```
 
-Add one or more files, set filters (there is a one-click MHC class I 8-11 preset), press **Calculate**, then browse the sortable table, the summary and the plots, and save the table as CSV or the plots as PNG. It uses the same code as the command line, so results are identical. It needs only Python's built-in `tkinter` (plus matplotlib for the plots tab).
+Add one or more files, set filters (there is a one-click MHC class I 8-11 preset), optionally choose a known-antigen list, press **Calculate**, then browse the sortable table, the summary and the plots, and save the table as CSV or the plots as PNG. It uses the same code as the command line, so results are identical. It needs only Python's built-in `tkinter` (plus matplotlib for the plots tab).
 
 On a Mac, build a double-clickable app once:
 
@@ -62,6 +62,22 @@ python3 peptide_calc.py export.csv --filter length=8:11 --filter pI=:7 --filter 
 - Names: `length`, `mass`, `charge`, `gravy`, `pI`, and for PEAKS input `psm_count`, `score`, `reported_mass`, `mass_diff`.
 - The summary, CSV and plots then describe only the peptides that passed. The number kept is printed.
 - Asking for a column the input doesn't have (for example `score` on MaxQuant data) stops with an error rather than silently ignoring the filter.
+
+### Matching known antigens (e.g. cancer-testis antigens)
+
+Flag, or keep only, the peptides that come from a list of known antigens:
+
+```bash
+python3 peptide_calc.py export.csv --antigens ct_antigens.txt
+python3 peptide_calc.py export.csv --antigens ct_antigens.fasta --antigens-only --filter length=8:11
+```
+
+The antigen list is a file you supply (no list is bundled, so you control which genes count). Two formats:
+
+- **Text or CSV list**, one antigen per line. Every item on a line is an identifier and the first item is the label, so `MAGEA3,P43357` matches either. A header line and `#` comments are skipped. PEAKS exports contain UniProt accessions, not gene names, so a list of gene symbols alone will not match anything; include the accessions as well.
+- **FASTA** (for example downloaded from UniProt for your antigen genes). It supplies accessions, gene names and sequences, so peptides are matched both by protein and by sequence. Sequence matching treats isoleucine and leucine as equal (mass cannot tell them apart) and also finds peptides PEAKS assigned to a different isoform. It works on any input, including MaxQuant.
+
+Three columns are added: `ct_antigen_match` (`yes`/`no`), `ct_antigens` (which listed antigens) and `ct_match_by` (`accession`, `sequence` or both). The run prints how many peptides matched and the counts per antigen. A list of accessions or names needs protein information, so on input without it (such as MaxQuant) use a FASTA instead.
 
 ### PEAKS exports and compiling several files
 
@@ -118,6 +134,7 @@ Testing on real exports found a bug the synthetic examples missed: peptides at a
 - Include modifications in the mass calculation
 - Add retention-time and HLA binding predictions
 - Drag-and-drop files into the app window
+- Optionally bundle a vetted cancer-testis antigen list
 
 ## License
 

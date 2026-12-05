@@ -341,6 +341,124 @@ def test_gui_reports_errors_instead_of_crashing():
         app.destroy()
 
 
+# ---- known-antigen matching (e.g. cancer-testis antigens) ----
+FASTA = (">sp|P43357|MAGA3_HUMAN Melanoma-associated antigen 3 OS=Homo sapiens OX=9606 GN=MAGEA3 PE=1 SV=1\n"
+         "MPLEQRSQHCKPEEGLEARGEALGLVGAQAPATEEQEAASSSSTLVEVTLGEVPAAESPDPPQSPQGASSLPTTMNYPLWSQSYEDSSNQEEEGPSTFPDLESEFQAALSRKVAELVHFLLLKYRAREPVTKAEMLGSVVGNWQYFFPVIFSKASSSLQLVFGIELMEVDPIGHLYIFATCLGLSYDGLLGDNQIMPKAGLLIIVLAIIAREGDCAPEEKIWEELSVLEVFEGREDSILGDPKKLLTQHFVQENYLEYRQVPGSDPACYEFLWGPRALVETSYVKVLHHMVKISGGPHISYPPLHEWVLREGEE\n"
+         ">sp|P78358|CTG1B_HUMAN Cancer/testis antigen 1B OS=Homo sapiens OX=9606 GN=CTAG1B PE=1 SV=1\n"
+         "MQAEGRGTGGSTGDADGPGGPGIPDGPGGNAGGPGEAGATGGRGPRGAGAARASGPGGGAPR\n"
+         "GPHGGAASGLNGCCRCGARGPESRLLEFYLAMPFATPMEAELARRSLAQDAPPLPVPGVLLKEFTVSGNILTIRLTAADHRQLQLSISSCLQQLSLLMWITQCFLPVFLAQPPSGQRR\n")
+
+def write_tmp(content, name):
+    d = tempfile.mkdtemp()
+    p = os.path.join(d, name)
+    open(p, "w").write(content)
+    return p
+
+def test_load_antigens_list_formats():
+    ag = pc.load_antigens(write_tmp("# comment\nGene,Accession,Name\nMAGEA3,P43357,MAGE family\nssx2\n\nPRAME\tP78395\n", "a.csv"))
+    assert ag.count == 3                                          # header and comment skipped
+    assert ag.ids["P43357"] == "MAGEA3" and ag.ids["MAGEA3"] == "MAGEA3"
+    assert ag.ids["SSX2"] == "ssx2" and ag.ids["P78395"] == "PRAME"   # case-insensitive lookup, label kept
+
+def test_load_antigens_fasta():
+    ag = pc.load_antigens(write_tmp(FASTA, "a.fasta"))
+    assert ag.count == 2 and len(ag.seqs) == 2
+    assert ag.ids["P43357"] == "MAGEA3" and ag.ids["MAGA3_HUMAN"] == "MAGEA3" and ag.ids["CTAG1B"] == "CTAG1B"
+    assert "NYKHCFPEI".replace("I", "L") not in ag.seqs[0][1]     # sequence stored with I -> L
+
+def test_load_antigens_errors():
+    for content in ("", "# only a comment\n\n"):
+        try:
+            pc.load_antigens(write_tmp(content, "e.txt"))
+        except pc.PeptideError:
+            continue
+        raise AssertionError("empty list accepted")
+    try:
+        pc.load_antigens("/nonexistent/list.txt")
+    except pc.PeptideError as e:
+        assert "Cannot read antigen list" in str(e)
+    else:
+        raise AssertionError("missing file accepted")
+
+def test_antigen_accession_matching():
+    ag = pc.load_antigens(write_tmp("MAGEA3,P43357\n", "a.txt"))
+    rows = [{"sequence": "AAK", "proteins": "P43357"}, {"sequence": "GGK", "proteins": "P43357-2"},
+            {"sequence": "SSK", "proteins": "Q00000;P43357"}, {"sequence": "TTK", "proteins": "Q00000"},
+            {"sequence": "VVK", "proteins": ""}]
+    pc.annotate_antigens(rows, ag)
+    assert [r["ct_antigen_match"] for r in rows] == ["yes", "yes", "yes", "no", "no"]
+    assert rows[1]["ct_antigens"] == "MAGEA3" and rows[0]["ct_match_by"] == "accession" and rows[3]["ct_match_by"] == ""
+
+def test_antigen_sequence_matching_treats_I_and_L_alike():
+    ag = pc.load_antigens(write_tmp(FASTA, "a.fasta"))
+    # SLLMWITQCF occurs in CTAG1B ('SLLMWITQCF'); the I/L swapped version must match too
+    rows = [{"sequence": "SLLMWITQCF"}, {"sequence": "SLIMWLTQCF"}, {"sequence": "WWWWWWWW"}]
+    pc.annotate_antigens(rows, ag)
+    assert [r["ct_antigen_match"] for r in rows] == ["yes", "yes", "no"]
+    assert rows[0]["ct_antigens"] == "CTAG1B" and rows[0]["ct_match_by"] == "sequence"
+
+def test_antigen_needs_protein_info_or_fasta():
+    ag = pc.load_antigens(write_tmp("MAGEA3\n", "a.txt"))
+    try:
+        pc.annotate_antigens([{"sequence": "AAK"}], ag)
+    except pc.PeptideError as e:
+        assert "no protein column" in str(e)
+    else:
+        raise AssertionError("matched without protein information")
+
+def test_cli_antigens_real_peaks_slice():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    src = list(csv.DictReader(open(path)))
+    import collections
+    in_window = collections.Counter(r["Protein Accession"] for r in src if 8 <= len(pc.clean_peptide(r["Peptide"])) <= 11)
+    acc = in_window.most_common(1)[0][0]                          # a protein with peptides inside the 8-11 window
+    expected = {pc.clean_peptide(r["Peptide"]) for r in src if r["Protein Accession"] == acc}
+    lst = write_tmp(f"# test list\nGene,Accession\nFAKEGENE,{acc}\nMAGEA3,P43357\n", "ct.txt")
+    rows = run_cli(path, "--antigens", lst)
+    got = {r["sequence"] for r in rows if r["ct_antigen_match"] == "yes"}
+    assert got == expected and got                                # exactly the peptides of that protein
+    assert all(r["ct_antigens"] == "FAKEGENE" for r in rows if r["ct_antigen_match"] == "yes")
+    only = run_cli(path, "--antigens", lst, "--antigens-only")
+    assert {r["sequence"] for r in only} == expected
+    both = run_cli(path, "--antigens", lst, "--antigens-only", "--filter", "length=8:11")
+    assert {r["sequence"] for r in both} == {s for s in expected if 8 <= len(s) <= 11}
+
+def test_cli_antigen_errors_and_non_peaks_input():
+    mq = os.path.join(DATA, "maxquant_real_slice.txt")
+    lst = write_tmp("MAGEA3,P43357\n", "ct.txt")
+    def run_raw(*args):
+        return subprocess.run([sys.executable, SCRIPT, *args, "-o", os.path.join(tempfile.mkdtemp(), "o.csv"),
+                               "--plot", os.path.join(tempfile.mkdtemp(), "p.png")], capture_output=True, text=True)
+    r = run_raw(mq, "--antigens", lst)
+    assert r.returncode != 0 and "no protein column" in r.stderr and "Traceback" not in r.stderr
+    r = run_raw(mq, "--antigens-only")
+    assert r.returncode == 2 and "needs --antigens" in r.stderr
+    r = run_raw(mq, "--antigens", write_tmp("", "empty.txt"))
+    assert r.returncode != 0 and "empty" in r.stderr
+    # a FASTA works on any input, matching by sequence
+    seq = pc.read_sequences(mq)[0][0]
+    fasta = write_tmp(f">sp|P99999|TEST_HUMAN Test OS=x GN=TESTGENE PE=1 SV=1\nAAAA{seq}AAAA\n", "t.fasta")
+    rows = run_cli(mq, "--antigens", fasta)
+    hit = [r for r in rows if r["ct_antigen_match"] == "yes"]
+    assert [r["sequence"] for r in hit] == [seq] and hit[0]["ct_antigens"] == "TESTGENE"
+
+def test_gui_antigen_matching():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    src = list(csv.DictReader(open(path)))
+    acc = src[0]["Protein Accession"]
+    app, gui = make_app([path])
+    try:
+        app.antigen_path.set(write_tmp(f"GENE1,{acc}\n", "ct.txt"))
+        app.antigens_only.set(True)
+        app.run()
+        col = app.columns.index("ct_antigen_match")
+        shown = app.tree.get_children()
+        assert shown and all(app.tree.item(i)["values"][col] == "yes" for i in shown)
+        assert "Matches:" in app.summary.get("1.0", "end")
+    finally:
+        app.destroy()
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

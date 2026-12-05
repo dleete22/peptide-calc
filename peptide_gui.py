@@ -39,7 +39,7 @@ class App(tk.Tk):
         self._build()
         self.update_idletasks()                       # never let content be wider than the window
         self.minsize(self.winfo_reqwidth(), 560)
-        self.geometry(f"{max(1100, self.winfo_reqwidth())}x780")
+        self.geometry(f"{max(1100, self.winfo_reqwidth())}x840")
         for f in files or []:
             self._add_file(f)
 
@@ -73,6 +73,18 @@ class App(tk.Tk):
         presets.grid(row=1, column=4, rowspan=3, padx=20, sticky="n")
         ttk.Button(presets, text="MHC class I: length 8–11", command=self.preset_class_i).pack(fill="x")
         ttk.Button(presets, text="Reset filters", command=self.reset_filters).pack(fill="x", pady=(4, 0))
+
+        ag = ttk.LabelFrame(self, text="Known antigen list, e.g. cancer-testis antigens (optional)")
+        ag.pack(fill="x", **pad)
+        ag.columnconfigure(0, weight=1)
+        self.antigen_path = tk.StringVar()
+        self.antigens_only = tk.BooleanVar(value=False)
+        tk.Entry(ag, textvariable=self.antigen_path, relief="solid", bd=1).grid(
+            row=0, column=0, sticky="ew", padx=(8, 4), pady=6)
+        ttk.Button(ag, text="Choose list…", command=self.choose_antigens).grid(row=0, column=1, padx=2)
+        ttk.Button(ag, text="Clear", command=lambda: self.antigen_path.set("")).grid(row=0, column=2, padx=(2, 8))
+        ttk.Checkbutton(ag, text="Only show peptides that match the list", variable=self.antigens_only).grid(
+            row=1, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
 
         run = ttk.Frame(self)
         run.pack(fill="x", **pad)
@@ -153,6 +165,13 @@ class App(tk.Tk):
                     raise ValueError(f"{label}: {e}")
         return filters
 
+    def choose_antigens(self):
+        path = filedialog.askopenfilename(
+            title="Choose a list of known antigens",
+            filetypes=[("Antigen list or FASTA", "*.txt *.csv *.tsv *.fasta *.fa *.faa"), ("All files", "*.*")])
+        if path:
+            self.antigen_path.set(path)
+
     # ---------- run ----------
     def run(self):
         if not self.files:
@@ -162,7 +181,8 @@ class App(tk.Tk):
             filters = self.build_filters()
             self.status.set("Calculating…")
             self.update_idletasks()
-            self.result = pc.analyze(self.files, filters)
+            self.result = pc.analyze(self.files, filters, self.antigen_path.get().strip() or None,
+                                     self.antigens_only.get())
         except (ValueError, pc.PeptideError) as e:
             self.status.set("Nothing to show.")
             messagebox.showerror("Cannot calculate", str(e))
@@ -205,6 +225,8 @@ class App(tk.Tk):
             lines += [f"Filters: {res['filter_text']}",
                       f"Kept {len(res['rows'])} of {res['total']} peptides", ""]
         lines.append(pc.summarize(res["rows"]))
+        if res["antigens"]:
+            lines += ["", pc.antigen_text(res["antigens"])]
         if res["skipped"]:
             lines += ["", f"Skipped {len(res['skipped'])} sequences with non-standard residues: "
                           + ", ".join(res["skipped"][:10]) + (" …" if len(res["skipped"]) > 10 else "")]
