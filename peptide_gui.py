@@ -21,7 +21,7 @@ FILTER_ROWS = [
     ("Mass (Da)", "mass", False),
     ("Charge at pH 7", "charge", False),
     ("GRAVY", "gravy", False),
-    ("pI", "pI", False),
+    ("Isoelectric point (pI)", "pI", False),
     ("PEAKS score (-10lgP)", "score", True),
     ("PEAKS PSM count", "psm_count", True),
 ]
@@ -37,6 +37,9 @@ class App(tk.Tk):
         self.result = None
         self.filter_vars = {}
         self._build()
+        self.update_idletasks()                       # never let content be wider than the window
+        self.minsize(self.winfo_reqwidth(), 560)
+        self.geometry(f"{max(1100, self.winfo_reqwidth())}x780")
         for f in files or []:
             self._add_file(f)
 
@@ -62,8 +65,8 @@ class App(tk.Tk):
             ttk.Label(flt, text=label).grid(row=i, column=0, sticky="w", padx=(8, 12), pady=1)
             lo, hi = tk.StringVar(), tk.StringVar()
             self.filter_vars[name] = (lo, hi)
-            ttk.Entry(flt, textvariable=lo, width=10).grid(row=i, column=1, padx=2)
-            ttk.Entry(flt, textvariable=hi, width=10).grid(row=i, column=2, padx=2)
+            tk.Entry(flt, textvariable=lo, width=10, relief="solid", bd=1).grid(row=i, column=1, padx=2, pady=1)
+            tk.Entry(flt, textvariable=hi, width=10, relief="solid", bd=1).grid(row=i, column=2, padx=2, pady=1)
             if peaks_only:
                 ttk.Label(flt, text="PEAKS input only", foreground="#777").grid(row=i, column=3, sticky="w", padx=8)
         presets = ttk.Frame(flt)
@@ -73,11 +76,13 @@ class App(tk.Tk):
 
         run = ttk.Frame(self)
         run.pack(fill="x", **pad)
-        ttk.Button(run, text="3. Calculate", command=self.run).pack(side="left")
+        run.columnconfigure(1, weight=1)
+        ttk.Button(run, text="3. Calculate", command=self.run).grid(row=0, column=0, sticky="w")
         self.status = tk.StringVar(value="Add one or more files to begin.")
-        ttk.Label(run, textvariable=self.status).pack(side="left", padx=12)
-        ttk.Button(run, text="Save plots…", command=self.save_plot).pack(side="right")
-        ttk.Button(run, text="Save table as CSV…", command=self.save_csv).pack(side="right", padx=6)
+        ttk.Label(run, textvariable=self.status, wraplength=420, justify="left").grid(
+            row=0, column=1, sticky="w", padx=12)
+        ttk.Button(run, text="Save table as CSV…", command=self.save_csv).grid(row=0, column=2, padx=(6, 6))
+        ttk.Button(run, text="Save plots…", command=self.save_plot).grid(row=0, column=3, sticky="e")
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=10, pady=(4, 10))
@@ -115,7 +120,7 @@ class App(tk.Tk):
         if path and path not in self.files:
             self.files.append(path)
             self.listbox.insert("end", path)
-            self.status.set(f"{len(self.files)} file(s) ready. Set filters if you want, then press Calculate.")
+            self.status.set(f"{len(self.files)} file(s) ready. Press Calculate.")
 
     def remove_selected(self):
         for i in reversed(self.listbox.curselection()):
