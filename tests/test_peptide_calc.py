@@ -650,14 +650,176 @@ def test_builder_errors_are_clear():
         _t.sleep = real_sleep
 
 
+# ---- app: Graph tab ----
+def graph_app():
+    app, gui = make_app([os.path.join(DATA, "peaks_real_slice.csv")])
+    errors = []
+    gui.messagebox.showerror = lambda title, msg: errors.append(msg)
+    return app, gui, errors
+
+def test_gui_graph_tab_offers_this_results_columns_and_draws():
+    need_matplotlib()
+    app, gui, errors = graph_app()
+    try:
+        assert app.graph_figure is None                           # nothing drawn before Calculate
+        app.run()
+        values = list(app.value_combo.cget("values"))
+        assert "length" in values and "best_score" in values and "pI" in values
+        groups = list(app.group_combo.cget("values"))
+        assert groups[0] == "(none)" and "charge_states" in groups
+        assert app.graph_figure is not None
+        ax = app.graph_figure.axes[0]
+        assert ax.get_xlabel() == "Length (residues)" and ax.get_ylabel() == "Number of peptides"
+    finally:
+        app.destroy()
+
+def test_gui_graph_controls_change_the_graph():
+    need_matplotlib()
+    app, gui, errors = graph_app()
+    try:
+        app.run()
+        V = app.graph_vars
+        V["kind"].set("box"); V["value"].set("best_score"); V["group"].set("charge_states")
+        V["title"].set("My title"); V["ylabel"].set("Score!"); V["show_mean"].set(True)
+        V["whiskers"].set(gui.gr.WHISKERS["minmax"][0]); V["palette"].set("Colorblind-safe")
+        app.draw_graph()
+        ax = app.graph_figure.axes[0]
+        assert ax.get_title() == "My title" and ax.get_ylabel() == "Score!"
+        assert len(ax.patches) >= 2 and ax.get_xticklabels()[0].get_text().startswith("2")
+        s = app.graph_settings()
+        assert s.kind == "box" and s.whiskers == "minmax" and s.group == "charge_states" and s.show_mean
+        V["kind"].set("histogram"); V["value"].set("length"); V["group"].set("(none)"); V["y_mode"].set("Percent")
+        V["title"].set(""); V["ylabel"].set(""); app.draw_graph()
+        assert app.graph_figure.axes[0].get_ylabel() == "Percent of peptides (%)"
+        V["xmin"].set("5"); V["xmax"].set("20"); V["log_y"].set(True); app.draw_graph()
+        ax = app.graph_figure.axes[0]
+        assert ax.get_xlim() == (5, 20) and ax.get_yscale() == "log"
+    finally:
+        app.destroy()
+
+def test_gui_graph_bad_entries_keep_the_old_graph_and_explain():
+    need_matplotlib()
+    app, gui, errors = graph_app()
+    try:
+        app.run()
+        before = app.graph_figure
+        for key, text, word in [("bins", "abc", "Bins"), ("bins", "0", "bins"), ("alpha", "2", "Opacity"),
+                                ("xmin", "x", "X min"), ("font_size", "", "Font size")]:
+            for k, v in app.GRAPH_DEFAULTS.items():
+                app.graph_vars[k].set(v)
+            app.graph_vars[key].set(text)
+            app.draw_graph()
+            assert app.graph_figure is before, (key, text)        # old graph stays on screen
+            assert word.lower() in app.graph_msg.get().lower(), (key, text, app.graph_msg.get())
+        assert not errors                                         # explained in the tab, no pop-up per keystroke
+        app.reset_graph(); app.draw_graph()
+        assert app.graph_figure is not before and app.graph_msg.get() == ""     # recovers
+    finally:
+        app.destroy()
+
+def test_gui_graph_redraw_is_debounced():
+    need_matplotlib()
+    app, gui, errors = graph_app()
+    try:
+        app.run()
+        app.graph_vars["title"].set("a"); first = app._graph_job
+        app.graph_vars["title"].set("ab"); second = app._graph_job
+        assert first is not None and second is not None and first != second     # the earlier redraw was cancelled
+        app.after_cancel(second)
+    finally:
+        app.destroy()
+
+def test_gui_graph_save_honours_export_size_and_format():
+    need_matplotlib()
+    app, gui, errors = graph_app()
+    try:
+        app.run()
+        d = tempfile.mkdtemp()
+        V = app.graph_vars
+        V["width"].set("6"); V["height"].set("3"); V["dpi"].set("100")
+        gui.filedialog.asksaveasfilename = lambda **k: os.path.join(d, "g.png")
+        app.save_graph_file()
+        import struct
+        head = open(os.path.join(d, "g.png"), "rb").read(24)
+        assert struct.unpack(">II", head[16:24]) == (600, 300) and not errors
+        gui.filedialog.asksaveasfilename = lambda **k: os.path.join(d, "g.svg")
+        V["title"].set("Exported")
+        app.save_graph_file()
+        assert "Exported" in open(os.path.join(d, "g.svg")).read()
+        gui.filedialog.asksaveasfilename = lambda **k: os.path.join(d, "g.xyz")
+        app.save_graph_file()
+        assert errors and ".png" in errors[-1]
+        V["dpi"].set("10"); errors.clear(); app.save_graph_file()
+        assert errors and "50 dpi" in errors[-1]
+        V["dpi"].set("100"); gui.filedialog.asksaveasfilename = lambda **k: ""
+        errors.clear(); app.save_graph_file()
+        assert not errors                                         # cancelling does nothing
+    finally:
+        app.destroy()
+
+def test_gui_graph_reset_and_kind_toggle():
+    need_matplotlib()
+    app, gui, errors = graph_app()
+    try:
+        app.run()
+        V = app.graph_vars
+        V["value"].set("pI"); V["group"].set("charge_states"); V["bins"].set("30"); V["title"].set("x"); V["style"].set("Default")
+        app.reset_graph()
+        assert V["value"].get() == "pI" and V["group"].get() == "charge_states"     # what is plotted is kept
+        assert V["bins"].get() == "15" and V["title"].get() == "" and V["style"].get() == "Prism"
+        V["kind"].set("box"); app.update_idletasks()
+        assert all(str(w.cget("state")) == "disabled" for w in app.hist_widgets)
+        assert any(str(w.cget("state")) != "disabled" for w in app.box_widgets)
+        V["kind"].set("histogram"); app.update_idletasks()
+        assert all(str(w.cget("state")) != "disabled" for w in app.hist_widgets)
+        assert all(str(w.cget("state")) == "disabled" for w in app.box_widgets)
+    finally:
+        app.destroy()
+
+def test_gui_graph_follows_antigen_columns():
+    need_matplotlib()
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    acc = list(csv.DictReader(open(path)))[0]["Protein Accession"]
+    app, gui, errors = graph_app()
+    try:
+        app.antigen_path.set(write_tmp(f"GENE1,{acc}\n", "ct.txt"))
+        app.run()
+        assert "ct_antigen_match" in list(app.group_combo.cget("values"))
+        app.graph_vars["group"].set("ct_antigen_match"); app.graph_vars["kind"].set("box"); app.draw_graph()
+        labels = [t.get_text().split("\n")[0] for t in app.graph_figure.axes[0].get_xticklabels()]
+        assert labels == ["no", "yes"]
+    finally:
+        app.destroy()
+
+
+def test_gui_without_matplotlib_still_calculates():
+    """The Graph tab must degrade gracefully (message, no crash) when matplotlib is missing."""
+    try:
+        import matplotlib  # noqa: F401
+    except ImportError:
+        app, gui, errors = graph_app()
+        try:
+            app.run()
+            assert app.tree.get_children() and app.graph_figure is None
+            assert "Install matplotlib" in app.graph_msg.get() and not errors
+        finally:
+            app.destroy()
+    else:
+        raise Skip("matplotlib is installed; this check only applies without it")
+
+
 if __name__ == "__main__":
     fails = 0
-    for name, fn in sorted(globals().items()):
-        if name.startswith("test_"):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import test_graphs                                            # graph tests run with the rest
+    tests = {k: v for k, v in globals().items() if k.startswith("test_") and callable(v)}
+    tests.update({k: v for k, v in vars(test_graphs).items() if k.startswith("test_") and callable(v)})
+    for name, fn in sorted(tests.items()):
             try:
                 fn(); print("PASS", name)
-            except Skip as e:
-                print("SKIP", name, "->", e)
             except Exception as e:
-                fails += 1; print("FAIL", name, "->", type(e).__name__, e)
+                if type(e).__name__ == "Skip":                    # also catches test_graphs.Skip
+                    print("SKIP", name, "->", e)
+                else:
+                    fails += 1; print("FAIL", name, "->", type(e).__name__, e)
     sys.exit(1 if fails else 0)

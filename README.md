@@ -24,6 +24,18 @@ python3 peptide_gui.py
 
 Add one or more files, set filters (there is a one-click MHC class I 8-11 preset), optionally choose a known-antigen list, press **Calculate**, then browse the sortable table, the summary and the plots, and save the table as CSV or the plots as PNG. It uses the same code as the command line, so results are identical. It needs only Python's built-in `tkinter` (plus matplotlib for the plots tab).
 
+#### Graph tab: Prism-style histograms and box plots
+
+After **Calculate**, the **Graph** tab draws publication-style graphs and updates live as you change settings:
+
+- **Histogram** of any numeric column (length, mass, charge, GRAVY, pI, PEAKS score, PSM count, mass difference), as counts or percent of each group, with automatic bins, a bin count, or a bin width.
+- **Box plot** with Tukey, min-to-max or 10th-90th percentile whiskers, individual points over the boxes, and a mean marker.
+- **Group by** any column with a few values (charge state, antigen match, specific, modifications, source file) to overlay histograms or draw one box per group (each labelled with its n).
+- **Customise:** title and axis labels, axis ranges, log axes, grid, "Prism" style (open axes, outward ticks) or default style, three color palettes (including a colorblind-safe one), opacity, font, font size, line width and point size.
+- **Export** to PNG, SVG, PDF or TIFF at the width, height and dpi you set. SVG and PDF keep the text editable, so you can restyle a graph in Illustrator or Inkscape. The saved file has exactly the size you entered; it does not depend on the window size.
+
+The same graphs are available from Python: `graphs.make_graph(rows, graphs.GraphSettings(kind="box", value="pI", group="ct_antigen_match"))` returns a matplotlib figure.
+
 On a Mac, build a double-clickable app once:
 
 ```bash
@@ -130,7 +142,7 @@ Note: `mono_mass` is calculated from the unmodified sequence, so it differs from
 python3 tests/test_peptide_calc.py
 ```
 
-Covers the property calculations, input parsing (MaxQuant, PEAKS, plain lists, edge cases), the command-line behavior, and small excerpts of the real datasets below (committed in `tests/data`). If [Biopython](https://biopython.org/) is installed, the tests also cross-check every property against it; without it, that test is skipped.
+(This also runs `tests/test_graphs.py`.) Covers the property calculations, input parsing (MaxQuant, PEAKS, plain lists, edge cases), the command-line behavior, and small excerpts of the real datasets below (committed in `tests/data`). If [Biopython](https://biopython.org/) is installed, the tests also cross-check every property against it; without it, that test is skipped.
 
 ## Validation on real data
 
@@ -152,6 +164,7 @@ Testing on real exports found a bug the synthetic examples missed: peptides at a
 - Include modifications in the mass calculation
 - Add retention-time and HLA binding predictions
 - Drag-and-drop files into the app window
+- Statistics on the graphs (t-tests, ANOVA), saving a graph setup as a reusable template
 - Optionally bundle a vetted cancer-testis antigen list
 
 ## License
