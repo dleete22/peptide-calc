@@ -494,6 +494,67 @@ def test_gui_antigen_matching():
         app.destroy()
 
 
+# ---- behavior regressions (found by the behavior sweep) ----
+def run_raw_cli(*args):
+    return subprocess.run([sys.executable, SCRIPT, *args], capture_output=True, text=True)
+
+def test_binary_files_give_clean_errors():
+    junk = os.path.join(tempfile.mkdtemp(), "junk.bin")
+    open(junk, "wb").write(bytes(range(256)) * 20)
+    peaks = os.path.join(DATA, "peaks_real_slice.csv")
+    out = ["-o", os.path.join(tempfile.mkdtemp(), "o.csv"), "--plot", os.path.join(tempfile.mkdtemp(), "p.png")]
+    r = run_raw_cli(junk, *out)
+    assert r.returncode != 0 and "Traceback" not in r.stderr and "not a text file" in r.stderr
+    r = run_raw_cli(peaks, "--antigens", junk, *out)
+    assert r.returncode != 0 and "Traceback" not in r.stderr and "not a text file" in r.stderr
+
+def test_unwritable_outputs_give_clean_errors():
+    peaks = os.path.join(DATA, "peaks_real_slice.csv")
+    r = run_raw_cli(peaks, "-o", "/nonexistent_dir/o.csv", "--plot", os.path.join(tempfile.mkdtemp(), "p.png"))
+    assert r.returncode != 0 and "Traceback" not in r.stderr and "Cannot write" in r.stderr
+    need_matplotlib()
+    good_csv = os.path.join(tempfile.mkdtemp(), "o.csv")
+    r = run_raw_cli(peaks, "-o", good_csv, "--plot", "/nonexistent_dir/p.png")
+    assert r.returncode != 0 and "Traceback" not in r.stderr and "Results were saved" in r.stderr
+    assert os.path.getsize(good_csv) > 100                        # the CSV was still written
+
+def test_specificity_wording_when_proteins_unknown():
+    ag = pc.load_antigens(write_tmp(FASTA, "a.fasta"))
+    rows = [{"sequence": "SLLMWITQCF"}]                          # a plain list: no protein assignments
+    pc.annotate_antigens(rows, ag)
+    assert rows[0]["ct_specific"] == "unknown"
+    lst = write_tmp("SLLMWITQCF\nWWWWWWWW\n", "pep.txt")
+    out = ["-o", os.path.join(tempfile.mkdtemp(), "o.csv"), "--plot", os.path.join(tempfile.mkdtemp(), "p.png")]
+    fasta = write_tmp(FASTA, "b.fasta")
+    r = run_raw_cli(lst, "--antigens", fasta, *out)
+    assert r.returncode == 0 and "0 specific" in r.stdout and "cannot be judged" in r.stdout
+    r = run_raw_cli(lst, "--antigens", fasta, "--antigens-specific", *out)       # cannot be judged -> says so
+    assert r.returncode != 0 and "Specificity cannot be judged" in r.stderr and "--antigens-only" in r.stderr
+
+def test_published_ct_epitopes_are_found():
+    """Positive control: well-known CT epitopes against a small FASTA containing their source proteins."""
+    ag = pc.load_antigens(write_tmp(FASTA, "a.fasta"))
+    rows = [{"sequence": s} for s in ("SLLMWITQC", "GILGFVFTL")]  # NY-ESO-1 epitope; influenza M1 epitope
+    pc.annotate_antigens(rows, ag)
+    assert rows[0]["ct_antigen_match"] == "yes" and rows[0]["ct_antigens"] == "CTAG1B"
+    assert rows[1]["ct_antigen_match"] == "no"
+
+def test_gui_save_errors_and_filter_wording():
+    app, gui = make_app([os.path.join(DATA, "peaks_real_slice.csv")])
+    errors = []
+    gui.messagebox.showerror = lambda title, msg: errors.append(msg)
+    try:
+        app.run()
+        gui.filedialog.asksaveasfilename = lambda **k: "/nonexistent_dir/x.csv"
+        app.save_csv()
+        assert errors and "Could not write" in errors[-1]
+        app.filter_vars["length"][0].set("abc")
+        app.run()
+        assert "'abc' is not a number" in errors[-1] and "length=" not in errors[-1]
+    finally:
+        app.destroy()
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

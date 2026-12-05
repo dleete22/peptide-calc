@@ -103,8 +103,11 @@ def read_records(path: str):
     for PEAKS tables, extra fields: z, reported_mass, score, protein, modification.
     Auto-detects plain lists, CSV with a 'sequence' column, MaxQuant peptides.txt
     and PEAKS exports (Studio / Online: protein-peptides, DB search psm, de novo)."""
-    with open(path, newline="", encoding="utf-8-sig") as fh:
-        text = fh.read()
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            text = fh.read()
+    except UnicodeDecodeError:
+        raise PeptideError(f"{path} is not a text file (expected a MaxQuant, PEAKS, CSV or plain-list file).")
     lines = [l for l in text.splitlines() if l.strip()]
     if not lines:
         return [], "empty file"
@@ -283,6 +286,8 @@ def load_antigens(path: str) -> AntigenList:
             lines = [l.rstrip("\n") for l in fh]
     except OSError as e:
         raise PeptideError(f"Cannot read antigen list {path}: {e.strerror}")
+    except UnicodeDecodeError:
+        raise PeptideError(f"The antigen list {path} is not a text file (expected a FASTA or a list of names/accessions).")
     ag = AntigenList(os.path.basename(path))
     if any(l.startswith(">") for l in lines):
         header, seq = None, []
@@ -361,9 +366,15 @@ def antigen_text(info) -> str:
     if not info:
         return ""
     lines = [f"Antigen list:    {info['file']} ({info['n_antigens']} entries)",
-             f"Matches:         {info['matched']} of {info['total']} peptides"
-             + (f" ({info['specific']} specific to the listed antigens, {info['matched'] - info['specific']} "
-                f"also assigned to other proteins)" if info["matched"] else "")]
+             f"Matches:         {info['matched']} of {info['total']} peptides"]
+    if info["matched"]:
+        shared = info["matched"] - info["specific"] - info["unknown"]
+        parts = [f"{info['specific']} specific to the listed antigens"]
+        if shared:
+            parts.append(f"{shared} also assigned to other proteins")
+        if info["unknown"]:
+            parts.append(f"{info['unknown']} cannot be judged (no protein assignments in the input)")
+        lines[-1] += " (" + ", ".join(parts) + ")"
     if info["top"]:
         lines.append("By antigen:      " + ", ".join(f"{a} ({n})" for a, n in info["top"]))
     return "\n".join(lines)
@@ -461,12 +472,16 @@ def analyze(paths, filters=(), antigens=None, antigens_only=False, antigens_spec
         for r in hits:
             for a in r["ct_antigens"].split(";"):
                 counts[a] = counts.get(a, 0) + 1
-        specific = [r for r in hits if r["ct_specific"] in ("yes", "unknown")]
+        specific = [r for r in hits if r["ct_specific"] == "yes"]
+        unknown = [r for r in hits if r["ct_specific"] == "unknown"]
         antigen_info = {"file": ag.name, "n_antigens": ag.count, "matched": len(hits), "total": len(rows),
-                        "specific": len(specific),
+                        "specific": len(specific), "unknown": len(unknown),
                         "top": sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]}
         if antigens_specific:
-            rows = [r for r in hits if r["ct_specific"] in ("yes", "unknown")]
+            rows = specific
+            if not rows and unknown:
+                raise PeptideError("Specificity cannot be judged: this input has no protein assignments "
+                                   f"({len(unknown)} peptides matched by sequence). Use --antigens-only instead.")
             if not rows:
                 raise PeptideError("No peptides matched the antigen list specifically "
                                    f"({len(hits)} matched but are shared with proteins outside the list).")
@@ -529,7 +544,10 @@ def main():
         print(note)
     if filters:
         print(f"Filter ({result['filter_text']}): kept {len(rows)} of {result['total']} peptides")
-    write_csv(rows, args.output)
+    try:
+        write_csv(rows, args.output)
+    except OSError as e:
+        sys.exit(f"Cannot write {args.output}: {e.strerror}")
     after = " after filtering" if filters else ""
     print(f"{len(rows)} unique peptides{after} (from {result['input_rows']} input rows) -> {args.output}")
     print(summarize(rows))
@@ -542,6 +560,8 @@ def main():
         print(f"Plots -> {args.plot}")
     except ImportError:
         print("matplotlib not installed; skipping plots (pip install matplotlib)")
+    except OSError as e:
+        sys.exit(f"Results were saved, but the plots could not be written to {args.plot}: {e.strerror}")
 
 
 if __name__ == "__main__":

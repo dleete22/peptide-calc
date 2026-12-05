@@ -162,6 +162,11 @@ class App(tk.Tk):
         for label, name, _ in FILTER_ROWS:
             lo, hi = (v.get().strip() for v in self.filter_vars[name])
             if lo or hi:
+                for bound in (lo, hi):
+                    try:
+                        float(bound or 0)
+                    except ValueError:
+                        raise ValueError(f"{label}: '{bound}' is not a number.")
                 try:
                     filters.append(pc.parse_filter(f"{name}={lo}:{hi}"))
                 except ValueError as e:
@@ -260,7 +265,11 @@ class App(tk.Tk):
         path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="peptide_properties.csv",
                                             filetypes=[("CSV", "*.csv")])
         if path:
-            pc.write_csv(self.result["rows"], path)
+            try:
+                pc.write_csv(self.result["rows"], path)
+            except OSError as e:
+                messagebox.showerror("Cannot save", f"Could not write {path}: {e.strerror}")
+                return
             self.status.set(f"Saved {len(self.result['rows'])} rows to {path}")
 
     def save_plot(self):
@@ -270,7 +279,11 @@ class App(tk.Tk):
         path = filedialog.asksaveasfilename(defaultextension=".png", initialfile="peptide_plots.png",
                                             filetypes=[("PNG image", "*.png")])
         if path:
-            self.figure.savefig(path, dpi=150)
+            try:
+                self.figure.savefig(path, dpi=150)
+            except OSError as e:
+                messagebox.showerror("Cannot save", f"Could not write {path}: {e.strerror}")
+                return
             self.status.set(f"Saved plots to {path}")
 
 
