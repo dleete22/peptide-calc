@@ -79,12 +79,15 @@ class App(tk.Tk):
         ag.columnconfigure(0, weight=1)
         self.antigen_path = tk.StringVar()
         self.antigens_only = tk.BooleanVar(value=False)
+        self.antigens_specific = tk.BooleanVar(value=False)
         tk.Entry(ag, textvariable=self.antigen_path, relief="solid", bd=1).grid(
             row=0, column=0, sticky="ew", padx=(8, 4), pady=6)
         ttk.Button(ag, text="Choose list…", command=self.choose_antigens).grid(row=0, column=1, padx=2)
         ttk.Button(ag, text="Clear", command=lambda: self.antigen_path.set("")).grid(row=0, column=2, padx=(2, 8))
         ttk.Checkbutton(ag, text="Only show peptides that match the list", variable=self.antigens_only).grid(
-            row=1, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
+            row=1, column=0, columnspan=3, sticky="w", padx=8)
+        ttk.Checkbutton(ag, text="...and only if not also assigned to other proteins (specific)",
+                        variable=self.antigens_specific).grid(row=2, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
 
         run = ttk.Frame(self)
         run.pack(fill="x", **pad)
@@ -182,7 +185,7 @@ class App(tk.Tk):
             self.status.set("Calculating…")
             self.update_idletasks()
             self.result = pc.analyze(self.files, filters, self.antigen_path.get().strip() or None,
-                                     self.antigens_only.get())
+                                     self.antigens_only.get(), self.antigens_specific.get())
         except (ValueError, pc.PeptideError) as e:
             self.status.set("Nothing to show.")
             messagebox.showerror("Cannot calculate", str(e))

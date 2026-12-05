@@ -69,7 +69,7 @@ Flag, or keep only, the peptides that come from a list of known antigens:
 
 ```bash
 python3 peptide_calc.py export.csv --antigens ct_antigens.txt
-python3 peptide_calc.py export.csv --antigens ct_antigens.fasta --antigens-only --filter length=8:11
+python3 peptide_calc.py export.csv --antigens ct_antigens.fasta --antigens-specific --filter length=8:11
 ```
 
 The antigen list is a file you supply (no list is bundled, so you control which genes count). Two formats:
@@ -77,7 +77,9 @@ The antigen list is a file you supply (no list is bundled, so you control which 
 - **Text or CSV list**, one antigen per line. Every item on a line is an identifier and the first item is the label, so `MAGEA3,P43357` matches either. A header line and `#` comments are skipped. PEAKS exports contain UniProt accessions, not gene names, so a list of gene symbols alone will not match anything; include the accessions as well.
 - **FASTA** (for example downloaded from UniProt for your antigen genes). It supplies accessions, gene names and sequences, so peptides are matched both by protein and by sequence. Sequence matching treats isoleucine and leucine as equal (mass cannot tell them apart) and also finds peptides PEAKS assigned to a different isoform. It works on any input, including MaxQuant.
 
-Three columns are added: `ct_antigen_match` (`yes`/`no`), `ct_antigens` (which listed antigens) and `ct_match_by` (`accession`, `sequence` or both). The run prints how many peptides matched and the counts per antigen. A list of accessions or names needs protein information, so on input without it (such as MaxQuant) use a FASTA instead.
+Four columns are added: `ct_antigen_match` (`yes`/`no`), `ct_antigens` (which listed antigens), `ct_match_by` (`accession`, `sequence` or both) and `ct_specific`.
+
+**Check `ct_specific` before believing a match.** Sequence matching also flags peptides that merely occur inside an antigen. For example, POTE-family proteins contain actin-like stretches, so ordinary actin peptides match `POTEE`. `ct_specific` is `yes` only when every protein the search engine assigned to the peptide is in your list, and `no` when it was also assigned to a protein outside the list (`unknown` if the input has no protein assignments). `--antigens-specific` keeps only the specific matches. A `no` can also appear when the engine used an unreviewed accession of the same antigen that your list does not contain. The run prints how many peptides matched and the counts per antigen. A list of accessions or names needs protein information, so on input without it (such as MaxQuant) use a FASTA instead.
 
 ### PEAKS exports and compiling several files
 

@@ -432,7 +432,7 @@ def test_cli_antigen_errors_and_non_peaks_input():
     r = run_raw(mq, "--antigens", lst)
     assert r.returncode != 0 and "no protein column" in r.stderr and "Traceback" not in r.stderr
     r = run_raw(mq, "--antigens-only")
-    assert r.returncode == 2 and "needs --antigens" in r.stderr
+    assert r.returncode == 2 and "need --antigens" in r.stderr
     r = run_raw(mq, "--antigens", write_tmp("", "empty.txt"))
     assert r.returncode != 0 and "empty" in r.stderr
     # a FASTA works on any input, matching by sequence
@@ -441,6 +441,41 @@ def test_cli_antigen_errors_and_non_peaks_input():
     rows = run_cli(mq, "--antigens", fasta)
     hit = [r for r in rows if r["ct_antigen_match"] == "yes"]
     assert [r["sequence"] for r in hit] == [seq] and hit[0]["ct_antigens"] == "TESTGENE"
+
+def test_antigen_specificity_flags_shared_peptides():
+    """A peptide inside a POTE-like antigen that PEAKS assigned to actin is a match, but not specific."""
+    fasta = write_tmp(">sp|Q6S8J3|POTEE_HUMAN POTE family OS=x GN=POTEE PE=1 SV=1\nMMMMSYELPDGQVITIGNERMMMM\nKKKKCTAGSPECIFICKKKK\n", "p.fasta")
+    ag = pc.load_antigens(fasta)
+    rows = [
+        {"sequence": "SYELPDGQVITIGNER", "proteins": "P60709;P63261"},     # actin peptide that occurs in POTEE
+        {"sequence": "CTAGSPECIFICK", "proteins": "Q6S8J3"},               # assigned only to the antigen
+        {"sequence": "CTAGSPECIFICK", "proteins": "Q6S8J3;P60709"},       # antigen plus another protein
+        {"sequence": "SYELPDGQVITIGNER", "proteins": ""},                 # no protein information
+        {"sequence": "WWWWWWWW", "proteins": "P60709"},                   # no match at all
+    ]
+    pc.annotate_antigens(rows, ag)
+    assert [r["ct_antigen_match"] for r in rows] == ["yes", "yes", "yes", "yes", "no"]
+    assert [r["ct_specific"] for r in rows] == ["no", "yes", "no", "unknown", ""]
+    assert rows[0]["ct_match_by"] == "sequence" and rows[1]["ct_match_by"] == "accession+sequence"
+
+def test_cli_antigens_specific_on_real_peaks_slice():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    src = list(csv.DictReader(open(path)))
+    first, second = src[0]["Protein Accession"], None
+    # a list that contains the first peptide's protein only: peptides that PEAKS also put under other proteins are not specific
+    by_pep = {}
+    for r in src:
+        by_pep.setdefault(pc.clean_peptide(r["Peptide"]), set()).add(r["Protein Accession"])
+    lst = write_tmp(f"G1,{first}\n", "ct.txt")
+    expected = {p for p, accs in by_pep.items() if first in accs}
+    expected_specific = {p for p, accs in by_pep.items() if accs == {first}}
+    rows = run_cli(path, "--antigens", lst)
+    assert {r["sequence"] for r in rows if r["ct_antigen_match"] == "yes"} == expected
+    assert {r["sequence"] for r in rows if r["ct_specific"] == "yes"} == expected_specific
+    if expected_specific:
+        spec = run_cli(path, "--antigens", lst, "--antigens-specific")
+        assert {r["sequence"] for r in spec} == expected_specific
+
 
 def test_gui_antigen_matching():
     path = os.path.join(DATA, "peaks_real_slice.csv")

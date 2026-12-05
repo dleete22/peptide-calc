@@ -6,7 +6,8 @@ Usage:
     python peptide_calc.py peptides.txt -o out.csv --plot plots.png
     python peptide_calc.py peptides.txt --filter length=8:11 --filter pI=:7
 
---antigens LIST.txt [--antigens-only] flags (or keeps) peptides from known antigens, e.g. cancer-testis antigens.
+--antigens LIST [--antigens-only | --antigens-specific] flags (or keeps) peptides from known antigens,
+e.g. cancer-testis antigens; 'specific' drops peptides also assigned to proteins outside the list.
 --filter NAME=MIN:MAX keeps peptides whose value is within the range (inclusive).
 Leave one side empty for an open end (mass=:1500, charge=0:). NAME=VALUE means exactly that value.
 Names: length, mass, charge, gravy, pI, and for PEAKS input psm_count, score, reported_mass, mass_diff.
@@ -323,7 +324,7 @@ def load_antigens(path: str) -> AntigenList:
 
 
 def annotate_antigens(rows, ag: AntigenList):
-    """Add ct_antigen_match (yes/no), ct_antigens and ct_match_by to every row.
+    """Add ct_antigen_match (yes/no), ct_antigens, ct_match_by and ct_specific to every row.
     A peptide matches by accession (its protein is in the list) and/or by sequence
     (it occurs inside a listed protein's sequence; isoleucine and leucine count as equal,
     as they cannot be told apart by mass)."""
@@ -344,6 +345,15 @@ def annotate_antigens(rows, ag: AntigenList):
         r["ct_antigen_match"] = "yes" if labels else "no"
         r["ct_antigens"] = ";".join(sorted(labels))
         r["ct_match_by"] = "+".join(how)
+        # Is the peptide specific to the listed antigens? Not if the search engine also assigned it
+        # to a protein outside the list (e.g. actin peptides that happen to occur in POTE proteins).
+        assigned = _split_ids(r.get("proteins", ""))
+        if not labels:
+            r["ct_specific"] = ""
+        elif not assigned:
+            r["ct_specific"] = "unknown"                    # input has no protein assignment
+        else:
+            r["ct_specific"] = "yes" if all(a in ag.ids for a in assigned) else "no"
 
 
 def antigen_text(info) -> str:
@@ -351,7 +361,9 @@ def antigen_text(info) -> str:
     if not info:
         return ""
     lines = [f"Antigen list:    {info['file']} ({info['n_antigens']} entries)",
-             f"Matches:         {info['matched']} of {info['total']} peptides"]
+             f"Matches:         {info['matched']} of {info['total']} peptides"
+             + (f" ({info['specific']} specific to the listed antigens, {info['matched'] - info['specific']} "
+                f"also assigned to other proteins)" if info["matched"] else "")]
     if info["top"]:
         lines.append("By antigen:      " + ", ".join(f"{a} ({n})" for a, n in info["top"]))
     return "\n".join(lines)
@@ -399,12 +411,13 @@ class PeptideError(Exception):
     """A problem the user can fix (bad file, bad filter, nothing left to report)."""
 
 
-def analyze(paths, filters=(), antigens=None, antigens_only=False):
+def analyze(paths, filters=(), antigens=None, antigens_only=False, antigens_specific=False):
     """Read one or more files, compile them into one row per unique peptide, calculate the
     properties and apply the filters. Shared by the command line and the app.
 
     antigens: path to an antigen list (see load_antigens); matching columns are added, and
-    antigens_only keeps just the matching peptides.
+    antigens_only keeps just the matching peptides; antigens_specific keeps only matches
+    that the search engine did not also assign to proteins outside the list.
 
     Returns a dict: rows, notes (one line per file), input_rows, skipped, total (before
     filtering), filter_text, antigens (matching summary or None). Raises PeptideError for
@@ -448,9 +461,16 @@ def analyze(paths, filters=(), antigens=None, antigens_only=False):
         for r in hits:
             for a in r["ct_antigens"].split(";"):
                 counts[a] = counts.get(a, 0) + 1
+        specific = [r for r in hits if r["ct_specific"] in ("yes", "unknown")]
         antigen_info = {"file": ag.name, "n_antigens": ag.count, "matched": len(hits), "total": len(rows),
+                        "specific": len(specific),
                         "top": sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]}
-        if antigens_only:
+        if antigens_specific:
+            rows = [r for r in hits if r["ct_specific"] in ("yes", "unknown")]
+            if not rows:
+                raise PeptideError("No peptides matched the antigen list specifically "
+                                   f"({len(hits)} matched but are shared with proteins outside the list).")
+        elif antigens_only:
             rows = hits
             if not rows:
                 raise PeptideError("No peptides matched the antigen list.")
@@ -490,16 +510,18 @@ def main():
                          "adds ct_antigen_match columns")
     ap.add_argument("--antigens-only", action="store_true",
                     help="with --antigens: keep only peptides that match the list")
+    ap.add_argument("--antigens-specific", action="store_true",
+                    help="with --antigens: keep only matches not also assigned to proteins outside the list")
     args = ap.parse_args()
-    if args.antigens_only and not args.antigens:
-        ap.error("--antigens-only needs --antigens FILE")
+    if (args.antigens_only or args.antigens_specific) and not args.antigens:
+        ap.error("--antigens-only / --antigens-specific need --antigens FILE")
     try:
         filters = [parse_filter(f) for f in args.filter]
     except ValueError as e:
         ap.error(str(e))
 
     try:
-        result = analyze(args.input, filters, args.antigens, args.antigens_only)
+        result = analyze(args.input, filters, args.antigens, args.antigens_only, args.antigens_specific)
     except PeptideError as e:
         sys.exit(str(e))
     rows = result["rows"]
