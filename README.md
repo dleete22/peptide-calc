@@ -12,6 +12,8 @@ For each peptide it reports:
 
 It also plots the length, mass and hydrophobicity distributions and prints a short summary (peptide count, length and mass ranges, share of 8-11mers).
 
+Given PEAKS exports, it also compiles several files into one table with one row per unique peptide, keeping the charge states PEAKS observed, PSM counts, best score, proteins and modifications (see [below](#peaks-exports-and-compiling-several-files)).
+
 ## Usage
 
 ```bash
@@ -48,7 +50,7 @@ For PEAKS tables the output also keeps what PEAKS reported, merged across all ro
 
 Duplicates are collapsed. Examples are in [`examples/`](examples).
 
-Note: masses are calculated from the unmodified sequence, so they will differ from the search engine's mass for modified peptides.
+Note: `mono_mass` is calculated from the unmodified sequence, so it differs from the search engine's mass for modified peptides. For PEAKS input, `mass_diff` shows that difference (about 15.995 for an oxidised methionine), so modified peptides are easy to spot. MaxQuant and plain-list input have no such column.
 
 ![plots](peptide_plots.png)
 
@@ -78,7 +80,6 @@ Testing on real exports found a bug the synthetic examples missed: peptides at a
 ## Roadmap
 
 - Include modifications in the mass calculation
-- Compare length distribution with the typical 8-11 residue MHC class I range
 - Add retention-time and HLA binding predictions
 
 ## License
