@@ -314,7 +314,11 @@ def test_gui_calculate_filter_and_table():
         col = app.columns.index("length")
         assert all(8 <= int(app.tree.item(i)["values"][col]) <= 11 for i in shown)
         assert "Peptides:" in app.summary.get("1.0", "end")
-        assert app.figure is not None
+        try:
+            import matplotlib  # noqa: F401
+            assert app.figure is not None                     # plots only exist when matplotlib is installed
+        except ImportError:
+            assert app.figure is None
         assert "peptides shown" in app.status.get()
         app.sort_by("mono_mass", False)                       # sorting works and is numeric
         masses = [float(app.tree.set(i, "mono_mass")) for i in app.tree.get_children()]
