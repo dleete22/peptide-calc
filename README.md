@@ -31,6 +31,25 @@ Note: masses are calculated from the unmodified sequence, so they will differ fr
 
 ![plots](peptide_plots.png)
 
+## Tests
+
+```bash
+python3 tests/test_peptide_calc.py
+```
+
+Covers the property calculations, input parsing (MaxQuant, PEAKS, plain lists, edge cases) and the command-line behavior.
+
+## Validation on real data
+
+Checked against public datasets from [PRIDE](https://www.ebi.ac.uk/pride/):
+
+| Dataset | Format | Result |
+|---|---|---|
+| [PXD000171](https://www.ebi.ac.uk/pride/archive/projects/PXD000171) (HLA peptidome, proteasome inhibition) | MaxQuant `peptides.txt` | 1,771 unique peptides; calculated masses agree with MaxQuant to 0.0001 Da; 97% are 8-11 residues, peaking at 9 (typical of HLA class I) |
+| [PXD068567](https://www.ebi.ac.uk/pride/archive/projects/PXD068567) (renal and bladder cancer immunopeptidome) | PEAKS `protein-peptides.csv` | 988 unique peptides; masses of unmodified peptides agree with PEAKS to 0.0001 Da |
+
+Testing on real exports found a bug the synthetic examples missed: peptides at a protein terminus have only one flanking residue in PEAKS output, which had been left attached to the sequence. It is fixed and covered by a test.
+
 ## Roadmap
 
 - Include modifications in the mass calculation
