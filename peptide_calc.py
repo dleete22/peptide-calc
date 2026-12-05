@@ -264,12 +264,12 @@ def summarize(rows) -> str:
     ])
 
 
-def plot(rows, out):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+def make_figure(rows):
+    """Three histograms (length, mass, GRAVY) as a matplotlib Figure."""
+    from matplotlib.figure import Figure
 
-    fig, ax = plt.subplots(1, 3, figsize=(13, 3.8))
+    fig = Figure(figsize=(13, 3.8))
+    ax = fig.subplots(1, 3)
     lens = [r["length"] for r in rows]
     ax[0].hist(lens, bins=range(min(lens), max(lens) + 2), align="left", color="#4C78A8")
     ax[0].set_xticks(range(min(lens), max(lens) + 1, max(1, (max(lens) - min(lens)) // 10)))
@@ -279,35 +279,36 @@ def plot(rows, out):
     ax[2].hist([r["gravy"] for r in rows], bins=15, color="#E15759")
     ax[2].set(title="GRAVY hydrophobicity", xlabel="mean Kyte-Doolittle")
     fig.tight_layout()
-    fig.savefig(out, dpi=150)
+    return fig
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("input", nargs="+", help="one or more input files (they are compiled into one table)")
-    ap.add_argument("-o", "--output", default="peptide_properties.csv")
-    ap.add_argument("--plot", default="peptide_plots.png")
-    ap.add_argument("--filter", action="append", default=[], metavar="NAME=MIN:MAX",
-                    help="keep only peptides in range, e.g. length=8:11 (repeatable)")
-    args = ap.parse_args()
-    try:
-        filters = [parse_filter(f) for f in args.filter]
-    except ValueError as e:
-        ap.error(str(e))
+def plot(rows, out):
+    make_figure(rows).savefig(out, dpi=150)
 
-    records = []
-    for path in args.input:
+
+class PeptideError(Exception):
+    """A problem the user can fix (bad file, bad filter, nothing left to report)."""
+
+
+def analyze(paths, filters=()):
+    """Read one or more files, compile them into one row per unique peptide, calculate the
+    properties and apply the filters. Shared by the command line and the app.
+
+    Returns a dict: rows, notes (one line per file), input_rows, skipped, total (before
+    filtering), filter_text. Raises PeptideError for problems the user can fix."""
+    records, notes = [], []
+    for path in paths:
         try:
             recs, note = read_records(path)
         except OSError as e:
-            sys.exit(f"Cannot read {path}: {e.strerror}")
-        print(f"{os.path.basename(path)}: {note}")
+            raise PeptideError(f"Cannot read {path}: {e.strerror}")
+        notes.append(f"{os.path.basename(path)}: {note}")
         for r in recs:
             r["source_file"] = os.path.basename(path)
         records.extend(recs)
 
     entries = compile_records(records)
-    if len(args.input) == 1:                      # one file: the file name adds nothing
+    if len(paths) == 1:                           # one file: the file name adds nothing
         for e in entries:
             e.pop("source_files", None)
 
@@ -323,30 +324,59 @@ def main():
         else:
             skipped.append(seq)
     if not rows:
-        sys.exit("No valid peptide sequences found.")
+        raise PeptideError("No valid peptide sequences found.")
 
+    total, filter_text = len(rows), ""
     if filters:
         for field, _, _ in filters:
             if not any(field in r for r in rows):
-                sys.exit(f"Cannot filter on '{field}': this input has no such column.")
-        total = len(rows)
+                raise PeptideError(f"Cannot filter on '{field}': this input has no such column.")
         rows = apply_filters(rows, filters)
-        print(f"Filter ({', '.join(describe_filter(*f) for f in filters)}): kept {len(rows)} of {total} peptides")
+        filter_text = ", ".join(describe_filter(*f) for f in filters)
         if not rows:
-            sys.exit("No peptides passed the filters.")
+            raise PeptideError("No peptides passed the filters.")
+    return {"rows": rows, "notes": notes, "input_rows": len(records), "skipped": skipped,
+            "total": total, "filter_text": filter_text}
 
+
+def write_csv(rows, path):
     fields = list(rows[0])
     for r in rows:
         fields += [k for k in r if k not in fields]
-    with open(args.output, "w", newline="") as fh:
+    with open(path, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=fields, restval="")
         w.writeheader()
         w.writerows(rows)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("input", nargs="+", help="one or more input files (they are compiled into one table)")
+    ap.add_argument("-o", "--output", default="peptide_properties.csv")
+    ap.add_argument("--plot", default="peptide_plots.png")
+    ap.add_argument("--filter", action="append", default=[], metavar="NAME=MIN:MAX",
+                    help="keep only peptides in range, e.g. length=8:11 (repeatable)")
+    args = ap.parse_args()
+    try:
+        filters = [parse_filter(f) for f in args.filter]
+    except ValueError as e:
+        ap.error(str(e))
+
+    try:
+        result = analyze(args.input, filters)
+    except PeptideError as e:
+        sys.exit(str(e))
+    rows = result["rows"]
+    for note in result["notes"]:
+        print(note)
+    if filters:
+        print(f"Filter ({result['filter_text']}): kept {len(rows)} of {result['total']} peptides")
+    write_csv(rows, args.output)
     after = " after filtering" if filters else ""
-    print(f"{len(rows)} unique peptides{after} (from {len(records)} input rows) -> {args.output}")
+    print(f"{len(rows)} unique peptides{after} (from {result['input_rows']} input rows) -> {args.output}")
     print(summarize(rows))
-    if skipped:
-        print(f"Skipped {len(skipped)} invalid: {', '.join(skipped[:5])}")
+    if result["skipped"]:
+        print(f"Skipped {len(result['skipped'])} invalid: {', '.join(result['skipped'][:5])}")
     try:
         plot(rows, args.plot)
         print(f"Plots -> {args.plot}")

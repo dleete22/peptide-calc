@@ -14,6 +14,24 @@ It also plots the length, mass and hydrophobicity distributions and prints a sho
 
 Given PEAKS exports, it also compiles several files into one table with one row per unique peptide, keeping the charge states PEAKS observed, PSM counts, best score, proteins and modifications (see [below](#peaks-exports-and-compiling-several-files)).
 
+## Desktop app
+
+Prefer a window to the command line? Run:
+
+```bash
+python3 peptide_gui.py
+```
+
+Add one or more files, set filters (there is a one-click MHC class I 8-11 preset), press **Calculate**, then browse the sortable table, the summary and the plots, and save the table as CSV or the plots as PNG. It uses the same code as the command line, so results are identical. It needs only Python's built-in `tkinter` (plus matplotlib for the plots tab).
+
+On a Mac, build a double-clickable app once:
+
+```bash
+./make_mac_app.sh
+```
+
+This creates `Peptide Calculator.app` in the project folder (not committed to git). Drag it to the Dock if you like. Re-run the script if you move the folder or change Python.
+
 ## Usage
 
 ```bash
@@ -99,6 +117,7 @@ Testing on real exports found a bug the synthetic examples missed: peptides at a
 
 - Include modifications in the mass calculation
 - Add retention-time and HLA binding predictions
+- Drag-and-drop files into the app window
 
 ## License
 

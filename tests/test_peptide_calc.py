@@ -290,6 +290,57 @@ def test_cli_filter_errors():
     assert r.returncode != 0 and "no such column" in (r.stdout + r.stderr)
 
 
+# ---- desktop app (skipped when there is no display / tkinter) ----
+def make_app(files):
+    try:
+        import tkinter
+        sys.path.insert(0, os.path.dirname(SCRIPT))
+        import peptide_gui
+        app = peptide_gui.App(files=files)
+    except (ImportError, tkinter.TclError) as e:
+        raise Skip(f"no GUI available: {e}")
+    app.withdraw()
+    return app, peptide_gui
+
+def test_gui_calculate_filter_and_table():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    app, gui = make_app([path])
+    try:
+        app.preset_class_i()
+        app.run()
+        expected = [r for r in run_cli(path) if 8 <= int(r["length"]) <= 11]
+        shown = app.tree.get_children()
+        assert len(shown) == len(expected) > 0
+        col = app.columns.index("length")
+        assert all(8 <= int(app.tree.item(i)["values"][col]) <= 11 for i in shown)
+        assert "Peptides:" in app.summary.get("1.0", "end")
+        assert app.figure is not None
+        assert "peptides shown" in app.status.get()
+        app.sort_by("mono_mass", False)                       # sorting works and is numeric
+        masses = [float(app.tree.set(i, "mono_mass")) for i in app.tree.get_children()]
+        assert masses == sorted(masses)
+    finally:
+        app.destroy()
+
+def test_gui_reports_errors_instead_of_crashing():
+    app, gui = make_app([os.path.join(DATA, "maxquant_real_slice.txt")])
+    errors = []
+    gui.messagebox.showerror = lambda title, msg: errors.append(msg)
+    try:
+        app.filter_vars["score"][0].set("40")                 # PEAKS-only column on MaxQuant data
+        app.run()
+        assert errors and "no such column" in errors[0]
+        app.reset_filters()
+        app.filter_vars["length"][0].set("abc")
+        app.run()
+        assert len(errors) == 2 and "Length" in errors[1]
+        app.reset_filters()
+        app.run()                                             # recovers and works afterwards
+        assert len(errors) == 2 and app.tree.get_children()
+    finally:
+        app.destroy()
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
