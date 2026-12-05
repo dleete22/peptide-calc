@@ -235,6 +235,61 @@ def test_maxquant_output_unchanged_shape():
     assert set(rows[0]) == {"sequence", "length", "mono_mass", "charge_pH7", "gravy", "pI"}
 
 
+# ---- --filter ----
+def test_parse_filter():
+    assert pc.parse_filter("length=8:11") == ("length", 8.0, 11.0)
+    assert pc.parse_filter("mass=:1500") == ("mono_mass", None, 1500.0)
+    assert pc.parse_filter("charge=0:") == ("charge_pH7", 0.0, None)
+    assert pc.parse_filter("gravy=-1.5:2") == ("gravy", -1.5, 2.0)      # negatives work
+    assert pc.parse_filter("length=9") == ("length", 9.0, 9.0)
+    assert pc.parse_filter("PI=4:7")[0] == "pI"
+    for bad in ("length", "lenght=8:11", "length=11:8", "length=abc", "length=:", "=8:11"):
+        try:
+            pc.parse_filter(bad)
+        except ValueError:
+            continue
+        raise AssertionError("accepted bad filter: " + bad)
+
+def test_filter_bounds_are_inclusive():
+    rows = [{"length": n} for n in range(6, 14)]
+    kept = [r["length"] for r in pc.apply_filters(rows, [pc.parse_filter("length=8:11")])]
+    assert kept == [8, 9, 10, 11]
+
+def test_filters_combine_and_missing_values_fail():
+    rows = [{"length": 9, "gravy": 1.0}, {"length": 9, "gravy": -1.0}, {"length": 12, "gravy": 1.0},
+            {"length": 9, "gravy": ""}]
+    f = [pc.parse_filter("length=8:11"), pc.parse_filter("gravy=0:")]
+    assert pc.apply_filters(rows, f) == [rows[0]]
+
+def test_cli_length_filter_real_peaks():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    everything = run_cli(path)
+    kept = run_cli(path, "--filter", "length=8:11")
+    assert 0 < len(kept) < len(everything)
+    assert all(8 <= int(r["length"]) <= 11 for r in kept)
+    assert {r["sequence"] for r in kept} == {r["sequence"] for r in everything if 8 <= int(r["length"]) <= 11}
+
+def test_cli_filters_stack_and_use_peaks_columns():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    kept = run_cli(path, "--filter", "length=8:11", "--filter", "score=30:", "--filter", "gravy=:1")
+    assert all(8 <= int(r["length"]) <= 11 and float(r["best_score"]) >= 30 and float(r["gravy"]) <= 1 for r in kept)
+
+def test_cli_filter_errors():
+    path = os.path.join(DATA, "peaks_real_slice.csv")
+    def fail(*extra):
+        r = subprocess.run([sys.executable, SCRIPT, path, *extra, "-o", os.path.join(tempfile.mkdtemp(), "o.csv"),
+                            "--plot", os.path.join(tempfile.mkdtemp(), "p.png")], capture_output=True, text=True)
+        assert r.returncode != 0 and "Traceback" not in r.stderr, extra
+        return r.stderr
+    assert "minimum" in fail("--filter", "length=11:8")
+    assert "bad filter" in fail("--filter", "lenght=8:11")
+    assert "No peptides passed" in fail("--filter", "length=100:200")
+    mq = os.path.join(DATA, "maxquant_real_slice.txt")
+    r = subprocess.run([sys.executable, SCRIPT, mq, "--filter", "score=40:", "-o", os.path.join(tempfile.mkdtemp(), "o.csv")],
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and "no such column" in (r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

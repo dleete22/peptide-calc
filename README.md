@@ -27,6 +27,24 @@ Input formats are auto-detected:
 - **PEAKS** CSV exports (`Peptide` column). Flanking residues (`K.PEPTIDE.L`) and modifications (`M(+15.99)`) are stripped.
 - A plain text file with one sequence per line, or a CSV with a `sequence` column.
 
+### Filtering
+
+Keep only the peptides that meet your criteria with `--filter NAME=MIN:MAX` (inclusive; repeat it to combine filters):
+
+```bash
+# MHC class I length window
+python3 peptide_calc.py export.csv --filter length=8:11
+
+# combine: 8-11 residues, pI at most 7, PEAKS score at least 40
+python3 peptide_calc.py export.csv --filter length=8:11 --filter pI=:7 --filter score=40:
+```
+
+- Leave one side empty for an open end (`mass=:1500`, `charge=0:`). `length=9` means exactly 9.
+- Negative values work (`gravy=-1:0.5`).
+- Names: `length`, `mass`, `charge`, `gravy`, `pI`, and for PEAKS input `psm_count`, `score`, `reported_mass`, `mass_diff`.
+- The summary, CSV and plots then describe only the peptides that passed. The number kept is printed.
+- Asking for a column the input doesn't have (for example `score` on MaxQuant data) stops with an error rather than silently ignoring the filter.
+
 ### PEAKS exports and compiling several files
 
 Pass one or more files; they are compiled into a single table with one row per unique peptide:

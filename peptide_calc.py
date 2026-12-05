@@ -4,6 +4,11 @@
 Usage:
     python peptide_calc.py peptides.txt   # plain list, CSV, MaxQuant peptides.txt or PEAKS export
     python peptide_calc.py peptides.txt -o out.csv --plot plots.png
+    python peptide_calc.py peptides.txt --filter length=8:11 --filter pI=:7
+
+--filter NAME=MIN:MAX keeps peptides whose value is within the range (inclusive).
+Leave one side empty for an open end (mass=:1500, charge=0:). NAME=VALUE means exactly that value.
+Names: length, mass, charge, gravy, pI, and for PEAKS input psm_count, score, reported_mass, mass_diff.
 
 Computes per peptide: length, monoisotopic mass, net charge at pH 7,
 GRAVY hydrophobicity (Kyte-Doolittle) and isoelectric point (pI).
@@ -188,6 +193,61 @@ def compile_records(records):
     return out
 
 
+FILTER_FIELDS = {
+    "length": "length", "mass": "mono_mass", "mono_mass": "mono_mass",
+    "charge": "charge_pH7", "charge_ph7": "charge_pH7", "gravy": "gravy", "pi": "pI",
+    "psm_count": "psm_count", "psms": "psm_count", "score": "best_score", "best_score": "best_score",
+    "reported_mass": "reported_mass", "mass_diff": "mass_diff",
+}
+
+
+def parse_filter(text: str):
+    """'length=8:11' -> ('length', 8.0, 11.0). Empty side = open end; 'length=9' = exactly 9."""
+    name, sep, spec = text.partition("=")
+    key = name.strip().lower()
+    if not sep or key not in FILTER_FIELDS:
+        raise ValueError(f"bad filter '{text}': use NAME=MIN:MAX with NAME one of length, mass, "
+                         "charge, gravy, pI, psm_count, score, reported_mass, mass_diff")
+    lo_s, colon, hi_s = spec.partition(":")
+    try:
+        lo = float(lo_s) if lo_s.strip() else None
+        hi = float(hi_s) if hi_s.strip() else None
+        if not colon:
+            hi = lo
+    except ValueError:
+        raise ValueError(f"bad filter '{text}': '{spec}' is not a number or MIN:MAX range")
+    if lo is None and hi is None:
+        raise ValueError(f"bad filter '{text}': give at least one bound")
+    if lo is not None and hi is not None and lo > hi:
+        raise ValueError(f"bad filter '{text}': minimum {lo:g} is greater than maximum {hi:g}")
+    return FILTER_FIELDS[key], lo, hi
+
+
+def apply_filters(rows, filters):
+    """Keep rows inside every (field, lo, hi) range. A missing or blank value fails the filter."""
+    def ok(row):
+        for field, lo, hi in filters:
+            v = row.get(field)
+            if v is None or v == "":
+                return False
+            if (lo is not None and v < lo) or (hi is not None and v > hi):
+                return False
+        return True
+    return [r for r in rows if ok(r)]
+
+
+def describe_filter(field, lo, hi) -> str:
+    lo_s = "" if lo is None else f"{lo:g}"
+    hi_s = "" if hi is None else f"{hi:g}"
+    if lo is not None and lo == hi:
+        return f"{field} = {lo_s}"
+    if lo is None:
+        return f"{field} <= {hi_s}"
+    if hi is None:
+        return f"{field} >= {lo_s}"
+    return f"{field} {lo_s} to {hi_s}"
+
+
 def summarize(rows) -> str:
     """One-paragraph summary of a result set."""
     import statistics as st
@@ -227,7 +287,13 @@ def main():
     ap.add_argument("input", nargs="+", help="one or more input files (they are compiled into one table)")
     ap.add_argument("-o", "--output", default="peptide_properties.csv")
     ap.add_argument("--plot", default="peptide_plots.png")
+    ap.add_argument("--filter", action="append", default=[], metavar="NAME=MIN:MAX",
+                    help="keep only peptides in range, e.g. length=8:11 (repeatable)")
     args = ap.parse_args()
+    try:
+        filters = [parse_filter(f) for f in args.filter]
+    except ValueError as e:
+        ap.error(str(e))
 
     records = []
     for path in args.input:
@@ -259,6 +325,16 @@ def main():
     if not rows:
         sys.exit("No valid peptide sequences found.")
 
+    if filters:
+        for field, _, _ in filters:
+            if not any(field in r for r in rows):
+                sys.exit(f"Cannot filter on '{field}': this input has no such column.")
+        total = len(rows)
+        rows = apply_filters(rows, filters)
+        print(f"Filter ({', '.join(describe_filter(*f) for f in filters)}): kept {len(rows)} of {total} peptides")
+        if not rows:
+            sys.exit("No peptides passed the filters.")
+
     fields = list(rows[0])
     for r in rows:
         fields += [k for k in r if k not in fields]
@@ -266,7 +342,8 @@ def main():
         w = csv.DictWriter(fh, fieldnames=fields, restval="")
         w.writeheader()
         w.writerows(rows)
-    print(f"{len(rows)} unique peptides from {len(records)} rows -> {args.output}")
+    after = " after filtering" if filters else ""
+    print(f"{len(rows)} unique peptides{after} (from {len(records)} input rows) -> {args.output}")
     print(summarize(rows))
     if skipped:
         print(f"Skipped {len(skipped)} invalid: {', '.join(skipped[:5])}")
