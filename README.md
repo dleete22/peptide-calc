@@ -25,6 +25,27 @@ Input formats are auto-detected:
 - **PEAKS** CSV exports (`Peptide` column). Flanking residues (`K.PEPTIDE.L`) and modifications (`M(+15.99)`) are stripped.
 - A plain text file with one sequence per line, or a CSV with a `sequence` column.
 
+### PEAKS exports and compiling several files
+
+Pass one or more files; they are compiled into a single table with one row per unique peptide:
+
+```bash
+python3 peptide_calc.py S01_protein-peptides.csv S02_protein-peptides.csv -o compiled.csv
+```
+
+For PEAKS tables the output also keeps what PEAKS reported, merged across all rows of the same peptide:
+
+| Column | Meaning |
+|---|---|
+| `length`, `mono_mass`, `gravy`, `pI` | calculated from the sequence |
+| `charge_pH7` | calculated net charge at pH 7 |
+| `charge_states` | precursor charge states (`z`) PEAKS observed, e.g. `2;3` |
+| `psm_count` | how many rows (PSMs) the peptide had |
+| `reported_mass`, `mass_diff` | PEAKS's mass and its difference from the calculated one (about 15.995 for an oxidised methionine, 0 for unmodified) |
+| `best_score` | highest -10lgP |
+| `proteins`, `modifications` | all proteins and PTMs seen |
+| `source_files` | which input files contained it (only when several are given) |
+
 Duplicates are collapsed. Examples are in [`examples/`](examples).
 
 Note: masses are calculated from the unmodified sequence, so they will differ from the search engine's mass for modified peptides.

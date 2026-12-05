@@ -191,6 +191,50 @@ def test_matches_biopython():
         assert abs(ip.pi(pH=7.775, min_=0.0, max_=14.0) - mine["pI"]) < 0.02, s
 
 
+# ---- PEAKS compile: charge states, PSM counts, mass, multiple files ----
+def run_cli(*inputs):
+    out = os.path.join(tempfile.mkdtemp(), "out.csv")
+    r = subprocess.run([sys.executable, SCRIPT, *inputs, "-o", out, "--plot", out + ".png"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return list(csv.DictReader(open(out)))
+
+def test_peaks_compile_fields():
+    rows = run_cli(os.path.join(DATA, "peaks_real_slice.csv"))
+    src = list(csv.DictReader(open(os.path.join(DATA, "peaks_real_slice.csv"))))
+    assert len(rows) < len(src)                                   # repeated rows were merged
+    assert sum(int(r["psm_count"]) for r in rows) == len(src)     # nothing lost
+    assert len({r["sequence"] for r in rows}) == len(rows)
+    for r in rows:
+        zs = {x["z"] for x in src if pc.clean_peptide(x["Peptide"]) == r["sequence"]}
+        assert set(r["charge_states"].split(";")) == zs
+        assert int(r["length"]) == len(r["sequence"])
+    assert "source_files" not in rows[0]                          # single input: no file column
+
+def test_peaks_mass_diff_flags_modifications():
+    rows = run_cli(os.path.join(DATA, "peaks_real_slice.csv"))
+    plain = [r for r in rows if not r["modifications"]]
+    mod = [r for r in rows if "Oxidation" in r["modifications"]]
+    assert plain and mod
+    assert all(abs(float(r["mass_diff"])) < 0.001 for r in plain)
+    assert all(abs(float(r["mass_diff"]) - 15.9949) < 0.01 for r in mod if r["modifications"] == "Oxidation (M)")
+
+def test_multiple_files_are_compiled():
+    d = tempfile.mkdtemp()
+    for name in ("A.csv", "B.csv"):
+        with open(os.path.join(d, name), "w") as fh:
+            fh.write(open(os.path.join(DATA, "peaks_real_slice.csv")).read())
+    single = run_cli(os.path.join(DATA, "peaks_real_slice.csv"))
+    both = run_cli(os.path.join(d, "A.csv"), os.path.join(d, "B.csv"))
+    assert len(both) == len(single)                               # same peptides, deduplicated across files
+    assert all(r["source_files"] == "A.csv;B.csv" for r in both)
+    assert sum(int(r["psm_count"]) for r in both) == 2 * sum(int(r["psm_count"]) for r in single)
+
+def test_maxquant_output_unchanged_shape():
+    rows = run_cli(os.path.join(DATA, "maxquant_real_slice.txt"))
+    assert set(rows[0]) == {"sequence", "length", "mono_mass", "charge_pH7", "gravy", "pI"}
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

@@ -11,6 +11,7 @@ Pure Python for the calculations; matplotlib is only needed for plots.
 """
 import argparse
 import csv
+import os
 import re
 import sys
 
@@ -83,9 +84,18 @@ def clean_peptide(raw: str) -> str:
     return re.sub(r"[^A-Za-z]", "", raw).upper()
 
 
-def read_sequences(path: str):
-    """Return (sequences, note). Auto-detects plain lists, CSV with a
-    'sequence' column, MaxQuant peptides.txt, and PEAKS exports."""
+def _num(text, cast=float):
+    try:
+        return cast(str(text).strip())
+    except ValueError:
+        return None
+
+
+def read_records(path: str):
+    """Return (records, note). Each record is a dict with a cleaned 'sequence' and,
+    for PEAKS tables, extra fields: z, reported_mass, score, protein, modification.
+    Auto-detects plain lists, CSV with a 'sequence' column, MaxQuant peptides.txt
+    and PEAKS exports (Studio / Online: protein-peptides, DB search psm, de novo)."""
     with open(path, newline="", encoding="utf-8-sig") as fh:
         text = fh.read()
     lines = [l for l in text.splitlines() if l.strip()]
@@ -100,13 +110,17 @@ def read_sequences(path: str):
         cols = {k.strip().lower(): k for k in rows[0]}
         if "sequence" in cols:       # MaxQuant peptides.txt or simple CSV
             col, kind = cols["sequence"], "MaxQuant/CSV"
-        elif "peptide" in cols:      # PEAKS (db search psm / peptides)
+        elif "peptide" in cols:      # PEAKS
             col, kind = cols["peptide"], "PEAKS"
         else:
             col = None
         if col:
-            skip = 0
-            seqs, seen = [], set()
+            def get(r, *names):
+                for n in names:
+                    if n in cols:
+                        return (r.get(cols[n]) or "").strip()
+                return ""
+            skip, records = 0, []
             for r in rows:
                 # MaxQuant marks decoys and contaminants with '+'
                 if any((r.get(cols[f]) or "").strip() == "+" for f in
@@ -114,13 +128,64 @@ def read_sequences(path: str):
                     skip += 1
                     continue
                 s = clean_peptide(r[col])
-                if s and s not in seen:
-                    seen.add(s)
-                    seqs.append(s)
-            note = f"{kind} format, dropped {skip} reverse/contaminant rows, deduplicated"
-            return seqs, note
+                if not s:
+                    continue
+                rec = {"sequence": s}
+                if kind == "PEAKS":
+                    rec.update(
+                        z=_num(get(r, "z"), int),
+                        reported_mass=_num(get(r, "mass")),
+                        score=_num(get(r, "-10lgp")),
+                        protein=get(r, "protein accession", "accession"),
+                        modification=get(r, "ptm"),
+                    )
+                records.append(rec)
+            note = f"{kind} format, {len(records)} rows, dropped {skip} reverse/contaminant rows"
+            return records, note
     seqs = [l.strip().upper() for l in lines if not l.startswith((">", "#"))]
-    return seqs, "plain list"
+    return [{"sequence": s} for s in seqs], "plain list"
+
+
+def read_sequences(path: str):
+    """Return (unique sequences in file order, note)."""
+    records, note = read_records(path)
+    seen, seqs = set(), []
+    for r in records:
+        if r["sequence"] not in seen:
+            seen.add(r["sequence"])
+            seqs.append(r["sequence"])
+    return seqs, note
+
+
+def compile_records(records):
+    """Merge rows (possibly from several files) into one entry per peptide sequence.
+    Extra PEAKS information is summarised: charge states seen, PSM count, best score,
+    proteins, modifications, and the mass PEAKS reported."""
+    groups = {}
+    for r in records:
+        groups.setdefault(r["sequence"], []).append(r)
+    out = []
+    for seq, rows in groups.items():
+        entry = {"sequence": seq}
+        peaks = [r for r in rows if "z" in r]
+        if peaks:
+            join = lambda vals: ";".join(sorted({str(v) for v in vals if v not in (None, "")}))
+            unmod = [r for r in peaks if not r["modification"]]
+            rep = (unmod or peaks)[0]
+            scores = [r["score"] for r in peaks if r["score"] is not None]
+            entry.update(
+                psm_count=len(peaks),
+                charge_states=";".join(str(z) for z in sorted({r["z"] for r in peaks if r["z"] is not None})),
+                reported_mass=rep["reported_mass"],
+                best_score=max(scores) if scores else "",
+                proteins=join(r["protein"] for r in peaks),
+                modifications=join(r["modification"] for r in peaks),
+            )
+        sources = sorted({r["source_file"] for r in rows if r.get("source_file")})
+        if len(sources) > 0:
+            entry["source_files"] = ";".join(sources)
+        out.append(entry)
+    return out
 
 
 def summarize(rows) -> str:
@@ -159,30 +224,49 @@ def plot(rows, out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("input")
+    ap.add_argument("input", nargs="+", help="one or more input files (they are compiled into one table)")
     ap.add_argument("-o", "--output", default="peptide_properties.csv")
     ap.add_argument("--plot", default="peptide_plots.png")
     args = ap.parse_args()
 
+    records = []
+    for path in args.input:
+        try:
+            recs, note = read_records(path)
+        except OSError as e:
+            sys.exit(f"Cannot read {path}: {e.strerror}")
+        print(f"{os.path.basename(path)}: {note}")
+        for r in recs:
+            r["source_file"] = os.path.basename(path)
+        records.extend(recs)
+
+    entries = compile_records(records)
+    if len(args.input) == 1:                      # one file: the file name adds nothing
+        for e in entries:
+            e.pop("source_files", None)
+
     rows, skipped = [], []
-    try:
-        seqs, note = read_sequences(args.input)
-    except OSError as e:
-        sys.exit(f"Cannot read {args.input}: {e.strerror}")
-    print(f"Input: {note}")
-    for seq in seqs:
-        if seq and all(a in RESIDUE_MASS for a in seq):
-            rows.append(properties(seq))
+    for e in entries:
+        seq = e["sequence"]
+        if all(a in RESIDUE_MASS for a in seq):
+            props = properties(seq)
+            extra = {k: v for k, v in e.items() if k != "sequence"}
+            if "reported_mass" in extra and extra["reported_mass"] is not None:
+                extra["mass_diff"] = round(extra["reported_mass"] - props["mono_mass"], 4)
+            rows.append({**props, **extra})
         else:
             skipped.append(seq)
     if not rows:
         sys.exit("No valid peptide sequences found.")
 
+    fields = list(rows[0])
+    for r in rows:
+        fields += [k for k in r if k not in fields]
     with open(args.output, "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w = csv.DictWriter(fh, fieldnames=fields, restval="")
         w.writeheader()
         w.writerows(rows)
-    print(f"{len(rows)} peptides -> {args.output}")
+    print(f"{len(rows)} unique peptides from {len(records)} rows -> {args.output}")
     print(summarize(rows))
     if skipped:
         print(f"Skipped {len(skipped)} invalid: {', '.join(skipped[:5])}")
