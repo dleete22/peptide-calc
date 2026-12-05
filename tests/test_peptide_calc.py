@@ -302,6 +302,33 @@ def make_app(files):
     app.withdraw()
     return app, peptide_gui
 
+def test_gui_remove_updates_status_and_settings_toggle():
+    app, _ = make_app([os.path.join(DATA, "peaks_real_slice.csv")])
+    try:
+        app.listbox.selection_set(0)
+        app.remove_selected()
+        assert app.files == [] and "Add one or more" in app.status.get(), app.status.get()
+        app.update_idletasks()
+        app.deiconify(); app.update()
+        assert app.settings.winfo_ismapped()
+        app.toggle_settings()
+        app.update()
+        assert not app.settings.winfo_ismapped() and "Show" in app.toggle_btn.cget("text")
+        app.toggle_settings()
+        app.update()
+        assert app.settings.winfo_ismapped() and "Hide" in app.toggle_btn.cget("text")
+    finally:
+        app.destroy()
+
+def test_gui_table_column_fits_long_sequences():
+    app, _ = make_app([os.path.join(DATA, "peaks_real_slice.csv")])
+    try:
+        app.run()
+        longest = max(len(r["sequence"]) for r in app.result["rows"])
+        assert int(app.tree.column("sequence", "width")) >= min(300, longest * 8)
+    finally:
+        app.destroy()
+
 def test_gui_calculate_filter_and_table():
     path = os.path.join(DATA, "peaks_real_slice.csv")
     app, gui = make_app([path])

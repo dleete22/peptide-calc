@@ -51,7 +51,9 @@ class App(tk.Tk):
     def _build(self):
         pad = {"padx": 10, "pady": 4}
 
-        top = ttk.LabelFrame(self, text="1. Input files")
+        self.settings = ttk.Frame(self)
+        self.settings.pack(fill="x")
+        top = ttk.LabelFrame(self.settings, text="1. Input files")
         top.pack(fill="x", **pad)
         self.listbox = tk.Listbox(top, height=4, activestyle="none")
         self.listbox.pack(side="left", fill="both", expand=True, padx=(8, 4), pady=8)
@@ -61,7 +63,7 @@ class App(tk.Tk):
         ttk.Button(btns, text="Remove selected", command=self.remove_selected).pack(fill="x", pady=(4, 0))
         ttk.Button(btns, text="Clear", command=self.clear_files).pack(fill="x", pady=(4, 0))
 
-        flt = ttk.LabelFrame(self, text="2. Filters (leave blank for no limit)")
+        flt = ttk.LabelFrame(self.settings, text="2. Filters (leave blank for no limit)")
         flt.pack(fill="x", **pad)
         ttk.Label(flt, text="Min").grid(row=0, column=1)
         ttk.Label(flt, text="Max").grid(row=0, column=2)
@@ -78,7 +80,7 @@ class App(tk.Tk):
         ttk.Button(presets, text="MHC class I: length 8–11", command=self.preset_class_i).pack(fill="x")
         ttk.Button(presets, text="Reset filters", command=self.reset_filters).pack(fill="x", pady=(4, 0))
 
-        ag = ttk.LabelFrame(self, text="Known antigen list, e.g. cancer-testis antigens (optional)")
+        ag = ttk.LabelFrame(self.settings, text="Known antigen list, e.g. cancer-testis antigens (optional)")
         ag.pack(fill="x", **pad)
         ag.columnconfigure(0, weight=1)
         self.antigen_path = tk.StringVar()
@@ -94,6 +96,7 @@ class App(tk.Tk):
                         variable=self.antigens_specific).grid(row=2, column=0, columnspan=3, sticky="w", padx=8, pady=(0, 6))
 
         run = ttk.Frame(self)
+        self.run_row = run
         run.pack(fill="x", **pad)
         run.columnconfigure(1, weight=1)
         ttk.Button(run, text="3. Calculate", command=self.run).grid(row=0, column=0, sticky="w")
@@ -102,9 +105,12 @@ class App(tk.Tk):
             row=0, column=1, sticky="w", padx=12)
         ttk.Button(run, text="Save table as CSV…", command=self.save_csv).grid(row=0, column=2, padx=(6, 6))
         ttk.Button(run, text="Save plots…", command=self.save_plot).grid(row=0, column=3, sticky="e")
+        self.toggle_btn = ttk.Button(run, text="Hide settings ▲", command=self.toggle_settings)
+        self.toggle_btn.grid(row=0, column=4, padx=(6, 0))
 
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=10, pady=(4, 10))
+        self.tabs.bind("<<NotebookTabChanged>>", self._tab_changed)
         table_tab, summary_tab, plot_tab = ttk.Frame(self.tabs), ttk.Frame(self.tabs), ttk.Frame(self.tabs)
         self.tabs.add(table_tab, text="Table")
         self.tabs.add(summary_tab, text="Summary")
@@ -129,6 +135,20 @@ class App(tk.Tk):
         self.plot_holder.pack(fill="both", expand=True)
         self.canvas = None
         self.figure = None
+
+    def toggle_settings(self, show=None):
+        """Show or hide sections 1-2 and the antigen list, to give the results more room."""
+        show = (not self.settings.winfo_ismapped()) if show is None else show
+        if show and not self.settings.winfo_ismapped():
+            self.settings.pack(fill="x", before=self.run_row)
+        elif not show and self.settings.winfo_ismapped():
+            self.settings.pack_forget()
+        self.toggle_btn.configure(text="Hide settings ▲" if show else "Show settings ▼")
+
+    def _tab_changed(self, _event=None):
+        # The graph needs the room: collapse the settings when the Graph tab opens on a short window.
+        if self.tabs.index("current") == 3 and self.winfo_height() < 1000:
+            self.toggle_settings(False)
 
     # ---------- graph tab ----------
     FONTS = ["Arial", "Helvetica", "Times New Roman", "Courier New", "DejaVu Sans"]
@@ -367,6 +387,7 @@ class App(tk.Tk):
             self._add_file(p)
 
     def _add_file(self, path):
+        path = os.path.abspath(path) if path else path   # the app may start in a different folder
         if path and path not in self.files:
             self.files.append(path)
             self.listbox.insert("end", path)
@@ -376,6 +397,10 @@ class App(tk.Tk):
         for i in reversed(self.listbox.curselection()):
             self.listbox.delete(i)
             del self.files[i]
+        if not self.files:
+            self.status.set("Add one or more files to begin.")
+        else:
+            self.status.set(f"{len(self.files)} file(s) ready. Press Calculate.")
 
     def clear_files(self):
         self.listbox.delete(0, "end")
@@ -450,7 +475,8 @@ class App(tk.Tk):
         self.tree["columns"] = cols
         for c in cols:
             self.tree.heading(c, text=c, command=lambda c=c: self.sort_by(c, False))
-            self.tree.column(c, width=max(70, min(260, len(c) * 11)), anchor="w")
+            longest = max((len(str(r.get(c, ""))) for r in rows[:500]), default=0)
+            self.tree.column(c, width=max(70, min(300, max(len(c), longest) * 9 + 12)), anchor="w")
         for r in rows:
             self.tree.insert("", "end", values=[r.get(c, "") for c in cols])
 
