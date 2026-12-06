@@ -42,7 +42,7 @@ On a Mac, build a double-clickable app once:
 ./make_mac_app.sh
 ```
 
-This creates `Peptide Calculator.app` in the project folder (not committed to git). Drag it to the Dock if you like. Re-run the script if you move the folder or change Python.
+This creates `Peptide Calculator.app` in the project folder (not committed to git), with the icon from `assets/AppIcon.icns`. `python3 tools/make_icon.py` redraws the icon (needs Pillow). Drag it to the Dock if you like. Re-run the script if you move the folder or change Python.
 
 ## Usage
 
