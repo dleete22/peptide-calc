@@ -153,7 +153,7 @@ class App(tk.Tk):
     # ---------- graph tab ----------
     FONTS = ["Arial", "Helvetica", "Times New Roman", "Courier New", "DejaVu Sans"]
     GRAPH_DEFAULTS = {
-        "kind": "histogram", "value": "length", "group": "(none)", "bins": "15", "bin_width": "",
+        "kind": "histogram", "value": "length", "group": "(none)", "bins": "", "bin_width": "",
         "y_mode": "Count", "whiskers": gr.WHISKERS["tukey"][0], "show_points": True, "show_mean": False,
         "title": "", "xlabel": "", "ylabel": "", "xmin": "", "xmax": "", "ymin": "", "ymax": "",
         "log_x": False, "log_y": False, "grid": False, "style": "Prism", "palette": "Prism", "alpha": "0.8",
@@ -208,7 +208,7 @@ class App(tk.Tk):
 
         self.hist_widgets = []
         s = section("Histogram")
-        self.hist_widgets += [row(s, 0, "Bins", entry(s, "bins")),
+        self.hist_widgets += [row(s, 0, "Bins (blank = auto)", entry(s, "bins")),
                               row(s, 1, "Bin width (blank = auto)", entry(s, "bin_width")),
                               row(s, 2, "Y axis", combo(s, "y_mode", ["Count", "Percent"]))]
         self.box_widgets = []
@@ -286,7 +286,7 @@ class App(tk.Tk):
         return gr.GraphSettings(
             kind=V["kind"].get(), value=V["value"].get(), group="" if group == "(none)" else group,
             title=V["title"].get(), xlabel=V["xlabel"].get(), ylabel=V["ylabel"].get(),
-            bins=self._num("bins", "Bins", int, blank_ok=False), bin_width=self._num("bin_width", "Bin width"),
+            bins=self._num("bins", "Bins", int), bin_width=self._num("bin_width", "Bin width"),
             y_mode="percent" if V["y_mode"].get() == "Percent" else "count", whiskers=whisker_key,
             show_points=V["show_points"].get(), show_mean=V["show_mean"].get(),
             log_x=V["log_x"].get(), log_y=V["log_y"].get(),
@@ -453,6 +453,13 @@ class App(tk.Tk):
                                      self.antigens_only.get(), self.antigens_specific.get())
         except (ValueError, pc.PeptideError) as e:
             self.status.set("Nothing to show.")
+            self.result = None                          # do not leave the previous run's table on screen
+            self.tree.delete(*self.tree.get_children())
+            self.show_summary_text("")
+            for holder in (self.plot_holder, self.graph_holder):
+                for w in holder.winfo_children():
+                    w.destroy()
+            self.canvas = self.figure = self.graph_figure = None
             messagebox.showerror("Cannot calculate", str(e))
             return
         res = self.result
@@ -476,7 +483,7 @@ class App(tk.Tk):
         for c in cols:
             self.tree.heading(c, text=c, command=lambda c=c: self.sort_by(c, False))
             longest = max((len(str(r.get(c, ""))) for r in rows[:500]), default=0)
-            self.tree.column(c, width=max(70, min(300, max(len(c), longest) * 9 + 12)), anchor="w")
+            self.tree.column(c, width=max(70, min(300, max(len(c) * 11, longest * 9 + 12))), anchor="w", stretch=False)
         for r in rows:
             self.tree.insert("", "end", values=[r.get(c, "") for c in cols])
 
@@ -501,9 +508,12 @@ class App(tk.Tk):
         if res["skipped"]:
             lines += ["", f"Skipped {len(res['skipped'])} sequences with non-standard residues: "
                           + ", ".join(res["skipped"][:10]) + (" …" if len(res["skipped"]) > 10 else "")]
+        self.show_summary_text("\n".join(lines))
+
+    def show_summary_text(self, text):
         self.summary.configure(state="normal")
         self.summary.delete("1.0", "end")
-        self.summary.insert("1.0", "\n".join(lines))
+        self.summary.insert("1.0", text)
         self.summary.configure(state="disabled")
 
     def show_plot(self, rows):

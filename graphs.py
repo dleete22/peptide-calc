@@ -36,7 +36,7 @@ class GraphSettings:
     title: str = ""
     xlabel: str = ""                   # "" = automatic
     ylabel: str = ""
-    bins: int = 15
+    bins: int = None                   # blank = automatic (one bar per whole number, else 15 bins)
     bin_width: float = None            # overrides bins when set
     y_mode: str = "count"              # histogram: "count" or "percent" (of each group)
     whiskers: str = "tukey"            # box plot: "tukey", "minmax" or "p10_90"
@@ -123,7 +123,7 @@ def validate(s: GraphSettings):
         raise ValueError(f"Unknown palette '{s.palette}'.")
     if s.whiskers not in WHISKERS:
         raise ValueError(f"Unknown whisker setting '{s.whiskers}'.")
-    if s.bins < 1:
+    if s.bins is not None and s.bins < 1:
         raise ValueError("Number of bins must be at least 1.")
     if s.bin_width is not None and s.bin_width <= 0:
         raise ValueError("Bin width must be greater than 0.")
@@ -160,9 +160,11 @@ def _bin_edges(groups, s: GraphSettings):
         start = math.floor(lo / s.bin_width) * s.bin_width
         n = max(1, int(math.ceil(round((hi - start) / s.bin_width, 9))))     # last bin is closed on the right
         return start + s.bin_width * np.arange(n + 1)
+    if s.bins:                                                            # an explicit bin count always wins
+        return np.linspace(lo, hi, s.bins + 1)
     if all(float(v).is_integer() for v in allv) and (hi - lo) <= 60:      # e.g. peptide length: one bar per value
         return np.arange(lo - 0.5, hi + 1.5)
-    return np.linspace(lo, hi, s.bins + 1)
+    return np.linspace(lo, hi, 16)
 
 
 def _histogram(ax, groups, s, colors):

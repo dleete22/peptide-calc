@@ -57,6 +57,12 @@ def test_histogram_counts_and_percent():
     pct = bar_heights(gr.make_graph(rows, gr.GraphSettings(value="length", y_mode="percent")))
     assert pct == [25.0, 50.0, 25.0]
 
+def test_explicit_bins_apply_to_whole_number_data():
+    rows = [{"length": n} for n in range(8, 20) for _ in range(3)]
+    auto = bar_heights(gr.make_graph(rows, gr.GraphSettings(value="length")))
+    four = bar_heights(gr.make_graph(rows, gr.GraphSettings(value="length", bins=4)))
+    assert len(auto) == 12 and len(four) == 4 and sum(four) == 36
+
 def test_histogram_bin_width_and_bins():
     need_matplotlib()
     rows = rows_of(range(1, 11))

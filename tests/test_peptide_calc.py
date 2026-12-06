@@ -320,6 +320,19 @@ def test_gui_remove_updates_status_and_settings_toggle():
     finally:
         app.destroy()
 
+def test_gui_failed_run_clears_previous_results():
+    app, ui = make_app([os.path.join(DATA, "peaks_real_slice.csv")])
+    shown = []
+    ui.messagebox.showerror = lambda *a, **k: shown.append(a)
+    try:
+        app.run()
+        assert app.tree.get_children()
+        app.filter_vars["length"][0].set("500")        # nothing can pass
+        app.run()
+        assert shown and app.result is None and not app.tree.get_children()
+    finally:
+        app.destroy()
+
 def test_gui_table_column_fits_long_sequences():
     app, _ = make_app([os.path.join(DATA, "peaks_real_slice.csv")])
     try:
@@ -793,7 +806,7 @@ def test_gui_graph_reset_and_kind_toggle():
         V["value"].set("pI"); V["group"].set("charge_states"); V["bins"].set("30"); V["title"].set("x"); V["style"].set("Default")
         app.reset_graph()
         assert V["value"].get() == "pI" and V["group"].get() == "charge_states"     # what is plotted is kept
-        assert V["bins"].get() == "15" and V["title"].get() == "" and V["style"].get() == "Prism"
+        assert V["bins"].get() == "" and V["title"].get() == "" and V["style"].get() == "Prism"
         V["kind"].set("box"); app.update_idletasks()
         assert all(str(w.cget("state")) == "disabled" for w in app.hist_widgets)
         assert any(str(w.cget("state")) != "disabled" for w in app.box_widgets)
